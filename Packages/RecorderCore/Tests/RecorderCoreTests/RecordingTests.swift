@@ -9,55 +9,41 @@ private func temp() throws -> URL {
     return folder
 }
 
-@Test func detectionAndTrim() {
-    var settings = Settings()
-    settings.silenceTimeoutSec = 3
-    let recorder = SessionRecorder(settings: settings)
-    let vad = VoiceActivityDetector(settings: settings)
-    var written: [AudioBlock] = []
-    var opens: [Int] = [], closes = 0
-    for i in 0..<61 {
-        let value: Float = i == 30 ? 0.1 : Float(i) * 0.000001
-        let block = AudioBlock(start: i * 4800, system: Array(repeating: 0, count: 9600),
-                               mic: Array(repeating: value, count: 4800))
-        let level = LevelMeter(block.mic)
-        if i == 30 { #expect(abs(level.rms + 20) < 0.001 && abs(level.peak + 20) < 0.001) }
-        for event in recorder.process(block, at: .distantPast, active: vad.active(system: LevelMeter(block.system), mic: level)) {
-            switch event {
-            case .open(let start): opens.append(start)
-            case .audio(let data): written.append(data)
-            case .close: closes += 1
-            case .roll: Issue.record("Unexpected roll")
-            }
-        }
-    }
-    #expect(opens == [48_000])
-    #expect(closes == 1)
-    #expect(written.count == 41)
-    #expect(written.first?.mic.first == Float(10) * 0.000001)
-    #expect(written.last?.start == 50 * 4800)
+@Test func manualRecoveryAndDurations() throws {
+    let folder = try temp()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("state.json")
+    var state = ManualSession()
+    state.start(folder: folder, boot: "first")
+    try state.save(to: file)
+    state = try ManualSession.load(from: file, boot: "first")
+    #expect(state.state == .recording && state.sessionID == folder.lastPathComponent)
+    #expect(try ManualSession.load(from: file, boot: "second").state == .idle)
+    let date = Date()
+    state.pause(at: date)
+    #expect(state.state == .paused)
+    state.resume(at: date.addingTimeInterval(7))
+    #expect(state.pausedDuration(at: date.addingTimeInterval(15)) == 7)
+    state.stop()
+    #expect(state.state == .idle && state.sessionID == nil)
 }
 
-@Test func continuousRollAndPause() {
+@Test func segmentRoll() {
     var settings = Settings()
-    settings.continuousMode = true
     settings.maxSegmentMinutes = 7 / (60 * 48_000.0)
     let recorder = SessionRecorder(settings: settings)
     let values = (0..<24).map(Float.init)
     let block = AudioBlock(start: 0, system: values.flatMap { [$0, -$0] }, mic: values)
     var segments: [[Float]] = [[]]
-    for event in recorder.process(block, at: .distantPast, active: false) {
+    for event in recorder.process(block) {
         switch event {
         case .roll: segments.append([])
         case .audio(let audio): segments[segments.count-1] += audio.mic
-        default: break
         }
     }
     #expect(segments.map(\.count) == [7, 7, 7, 3])
     #expect(segments.flatMap { $0 } == values)
-    #expect(recorder.pause(until: .distantFuture).count == 1)
-    #expect(recorder.process(block, at: .distantPast, active: true).isEmpty)
-    #expect(!recorder.process(block, at: .distantFuture, active: true).isEmpty)
+
 }
 
 @Test func alignment() {
@@ -165,4 +151,24 @@ private func temp() throws -> URL {
     try Data(#"{"tapClock":"defaultOutput"}"#.utf8).write(to: url)
     let loaded = try Settings.load(from: url)
     #expect(loaded.tapClock == .defaultOutput && loaded.recordSystem)
+}
+
+@Test func resumeIntoNewPart() throws {
+    let root = try temp()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = RecordingStore(root: root)
+    let date = Date()
+    let first = try SessionFiles(store: store, settings: Settings(), date: date)
+    let silence = AudioBlock(start: 0, system: Array(repeating: 0, count: 9600),
+                             mic: Array(repeating: 0, count: 4800))
+    try first.write(silence, at: date, output: nil, input: nil, changes: [], apps: [])
+    try first.roll()
+    try Data().write(to: first.folder.appendingPathComponent("mic-part-002.m4a"))
+    try store.recover(except: first.meta.id)
+    let (folder, meta) = try #require(store.sessions().first)
+    let reopened = SessionFiles(store: store, settings: Settings(), folder: folder, meta: meta)
+    try reopened.write(silence, at: date.addingTimeInterval(12), output: nil, input: nil, changes: [], apps: [])
+    try reopened.close()
+    #expect(reopened.meta.parts.map(\.index) == [1, 3])
+    #expect(reopened.duration == 0.2)
 }

@@ -18,10 +18,22 @@ final class SessionFiles {
         (folder, meta) = try store.open(at: date)
     }
 
+    init(store: RecordingStore, settings: Settings, folder: URL, meta: SessionMeta) {
+        self.store = store
+        self.settings = settings
+        self.folder = folder
+        self.meta = meta
+    }
+    var duration: Double { meta.parts.reduce(Double(frames) / 48_000) { $0 + $1.duration } }
+
     func write(_ block: AudioBlock, at date: Date, output: SessionMeta.Device?,
                input: SessionMeta.Device?, changes: [SessionMeta.Change], apps: Set<SessionMeta.App>) throws {
         if part == nil {
-            let index = meta.parts.count + 1
+            var index = (meta.parts.last?.index ?? 0) + 1
+            let existing = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            while ["mic", "system"].contains(where: { existing.contains(String(format: "%@-part-%03d.m4a", $0, index)) }) {
+                index += 1
+            }
             func track(_ name: String, _ channels: Int, _ device: SessionMeta.Device?) -> SessionMeta.Track {
                 .init(file: String(format: "%@-part-%03d.m4a", name, index), deviceName: device?.deviceName,
                       deviceUID: device?.deviceUID, channels: channels)

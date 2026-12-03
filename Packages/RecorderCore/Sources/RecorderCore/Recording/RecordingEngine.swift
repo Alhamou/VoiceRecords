@@ -27,44 +27,57 @@ public final class RecordingEngine: @unchecked Sendable {
     private var cursor = 0, anchor = 0
     private var epoch = Date()
     private var captureIssues: [String: String] = [:]
-    private var userPaused = false
-    private var resumeAt: Date?
+    private var manual = ManualSession()
+    private var boot = ""
     private struct Context: Equatable {
         var mic: SessionMeta.Device?
         var output: SessionMeta.Device?
         var apps: Set<SessionMeta.App>
     }
     private var history: [(frame: Int, context: Context)] = []
-    private var running: Bool { !suspended && !lowDisk && !userPaused && !stopped }
+    private var running: Bool { !suspended && !lowDisk && manual.state == .recording && !stopped }
     private var now: Int { hostFrame(mach_absolute_time()) }
     public init() {}
 
-    public func start() {
-        queue.async { [self] in
+    public func launch() {
+        queue.sync {
             do {
-                self.settings = try Settings.load()
-                self.recorder = SessionRecorder(settings: self.settings)
-                let saved = PauseState.load()
-                if saved.paused {
-                    self.userPaused = true
-                    self.resumeAt = saved.until
-                    _ = self.recorder.pause(until: saved.until)
+                settings = try Settings.load()
+                boot = try ManualSession.bootID()
+                manual = try ManualSession.load(boot: boot)
+                if let folder = manual.folder {
+                    if let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
+                       let meta = try? JSONDecoder().decode(SessionMeta.self, from: data),
+                       meta.state == .recording, meta.id == manual.sessionID {
+                        files = SessionFiles(store: store, settings: settings, folder: folder, meta: meta)
+                    } else { manual.stop() }
                 }
-                try self.store.recover()
-                self.status.tapClock = self.settings.tapClock.rawValue
-                self.maintenance()
-                self.resetClock()
-                let timer = DispatchSource.makeTimerSource(queue: self.queue)
-                timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(5))
-                timer.setEventHandler { [weak self] in self?.tick() }
-                self.timer = timer
-                timer.resume()
-            } catch { self.fail(error) }
+                try store.recover(except: manual.sessionID)
+                try manual.save()
+                maintenance()
+                resetClock()
+                let source = DispatchSource.makeTimerSource(queue: queue)
+                source.setEventHandler { [weak self] in self?.tick() }
+                timer = source
+                schedule()
+                source.resume()
+                publish()
+            } catch { fail(error) }
         }
     }
-    public func snapshot() -> RecorderStatus { queue.sync { status } }
-
+    private func schedule() {
+        let interval: DispatchTimeInterval = running ? .milliseconds(100) : .seconds(3600)
+        timer?.schedule(deadline: .now(), repeating: interval)
+    }
+    public func snapshot() -> RecorderStatus {
+        queue.sync {
+            status.pausedDuration = manual.pausedDuration(at: Date())
+            status.microphonePermission = .microphone
+            return status
+        }
+    }
     private func resetClock() {
+        recorder = SessionRecorder(settings: settings)
         anchor = now
         cursor = anchor
         epoch = Date()
@@ -77,66 +90,66 @@ public final class RecordingEngine: @unchecked Sendable {
 
     public func power(suspended: Bool, afterWake: Bool) {
         queue.sync {
+            guard self.suspended != suspended else { return }
+            if suspended && running { halt() }
             self.suspended = suspended
-            if suspended { halt() }
-            else {
-                if afterWake { wakeAt = now + 96_000 }
-                resetClock()
-            }
+            if !suspended { resetClock(); wakeAt = afterWake ? now + 96_000 : 0 }
+            schedule()
+            publish()
         }
     }
     public func shutdown() {
         queue.sync {
-            stopped = true
+            if running { halt() }
             timer?.cancel()
             timer = nil
-            halt()
+            stopped = true
         }
     }
-    public func pause(_ paused: Bool, until: Date?) {
+
+    public enum Command: Sendable { case start, pause, resume, stop }
+    @discardableResult
+    public func perform(_ command: Command) -> RecorderStatus {
         queue.sync {
-            userPaused = paused
-            resumeAt = paused ? until : nil
-            if paused { halt(); _ = recorder.pause(until: until) }
-            else { recorder.resume(); resetClock() }
-            persistPause()
-            publish()
+            guard !stopped else { return status }
+            do {
+                switch (manual.state, command) {
+                case (.idle, .start):
+                    guard !lowDisk else { return status }
+                    if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                        AVCaptureDevice.requestAccess(for: .audio) { _ in }
+                    }
+                    let opened = try SessionFiles(store: store, settings: settings, date: Date())
+                    files = opened
+                    manual.start(folder: opened.folder, boot: boot)
+                    resetClock()
+                case (.recording, .pause):
+                    if running { halt() }
+                    manual.pause(at: Date())
+                case (.paused, .resume):
+                    guard !lowDisk else { return status }
+                    manual.resume(at: Date())
+                    resetClock()
+                case (.recording, .stop), (.paused, .stop):
+                    if running { halt() }
+                    try files?.close()
+                    files = nil
+                    manual.stop()
+                default: return status
+                }
+                try manual.save()
+                schedule()
+                publish()
+            } catch { fail(error) }
+            return status
         }
     }
 
-    private func persistPause() {
-        do { try PauseState(paused: userPaused, until: resumeAt).save() } catch { report(error) }
-    }
-
-    /// Re-reads settings.json (written by the main app). Any open session is closed first so a
-    /// session never mixes two configurations; capture restarts on the next tick.
     public func reloadSettings() throws {
         try queue.sync {
-            let next = try Settings.load()
-            guard next != settings else { return }
-            halt()
-            settings = next
-            recorder = SessionRecorder(settings: next)
-            if userPaused { _ = recorder.pause(until: resumeAt) }
-            status.tapClock = next.tapClock.rawValue
-            captureIssues.removeAll()
-            if !stopped { resetClock() }
-            maintenance()
-            publish()
-        }
-    }
-
-    /// Finalizes the current session now (menu "Save current recording now"). Recording continues
-    /// and a new session opens as soon as sound is detected again.
-    public func closeCurrentSession() {
-        queue.sync {
-            guard files != nil, !stopped else { return }
-            do {
-                try system.drain()
-                try mic.drain()
-                try processBlocks(through: now - 4800, partial: true)
-                try handle(recorder.finish())
-            } catch { fail(error) }
+            settings = try Settings.load()
+            lastScan = 0
+            status.tapClock = settings.tapClock.rawValue
             publish()
         }
     }
@@ -156,11 +169,11 @@ public final class RecordingEngine: @unchecked Sendable {
         stopped = true
         // Keep the manifest at its last finalized pair after a storage failure.
         files = nil
-        _ = recorder.finish()
+
         disconnect()
         status.state = .error
         status.currentSessionID = nil
-        status.sessionDuration = 0
+        status.recordedDuration = 0
     }
     private func disconnect() {
         monitor.observe([]) { _ in }
@@ -173,7 +186,8 @@ public final class RecordingEngine: @unchecked Sendable {
         disconnect()
         do {
             if cursor > 0 && files != nil { try processBlocks(through: now, partial: true) }
-            try handle(recorder.finish())
+            try files?.roll()
+            recorder = SessionRecorder(settings: settings)
             status.state = stopped ? .idle : .paused
             status.micLevelDBFS = nil
             status.systemLevelDBFS = nil
@@ -193,15 +207,9 @@ public final class RecordingEngine: @unchecked Sendable {
             let low = RetentionManager.lowDisk(status.freeDiskSpaceBytes)
             if low != lowDisk {
                 lowDisk = low
-                if low { halt() } else { resetClock() }
+                if low && manual.state == .recording { halt(); manual.pause(at: Date()); do { try manual.save() } catch { fail(error) } }
+                if !low { resetClock() }
             }
-        }
-        if userPaused, let resumeAt, Date() >= resumeAt {
-            userPaused = false
-            self.resumeAt = nil
-            recorder.resume()
-            persistPause()
-            resetClock()
         }
         guard running, frame >= wakeAt else { publish(); return }
         if wakeAt > 0 { resetClock(); wakeAt = 0 }
@@ -297,16 +305,15 @@ public final class RecordingEngine: @unchecked Sendable {
             status.micLevelDBFS = m.rms.isFinite ? m.rms : nil
             status.systemPeakDBFS = s.peak.isFinite ? s.peak : nil
             status.micPeakDBFS = m.peak.isFinite ? m.peak : nil
-            try handle(recorder.process(block, at: date(cursor), active: VoiceActivityDetector(settings: settings).active(system: s, mic: m)))
+            try handle(recorder.process(block))
             cursor += n
         }
-        let cutoff = cursor - Int(max(2, settings.silenceTimeoutSec) * 48_000) - 4800
+        let cutoff = cursor
         while history.count > 1 && history[1].frame <= cutoff { history.removeFirst() }
     }
     private func handle(_ events: [SessionRecorder.Event]) throws {
         for event in events {
             switch event {
-            case .open(let frame): files = try SessionFiles(store: store, settings: settings, date: date(frame))
             case .audio(let block):
                 let context = history.last { $0.frame <= block.start }?.context
                 let during = history.filter { $0.frame > block.start && $0.frame < block.start + block.frames }
@@ -323,7 +330,6 @@ public final class RecordingEngine: @unchecked Sendable {
                 try files?.write(block, at: date(block.start), output: context?.output, input: context?.mic,
                                  changes: changes, apps: apps)
             case .roll: try files?.roll()
-            case .close: try files?.close(); files = nil
             }
         }
     }
@@ -331,7 +337,7 @@ public final class RecordingEngine: @unchecked Sendable {
     private func publish() {
         status.systemAudioPermission = probe.permission
         status.currentSessionID = files?.meta.id
-        status.sessionDuration = files.map { max(0, date(cursor).timeIntervalSince($0.meta.startedAt)) } ?? 0
+        status.recordedDuration = files?.duration ?? 0
         status.clockDeviceName = system.device?.name
         status.systemInputRate = system.device == nil ? nil : system.capture.rate
         status.micDeviceName = mic.device?.name
@@ -340,8 +346,8 @@ public final class RecordingEngine: @unchecked Sendable {
         status.outputDeviceName = output?.name
         status.audibleBundleIDs = (processes?.audible.map(\.bundleID) ?? []).sorted()
         status.ringBufferOverflowCount = system.drops + mic.drops
-        status.userPaused = userPaused
-        status.pausedUntil = userPaused ? resumeAt : nil
+        status.pausedDuration = manual.pausedDuration(at: Date())
+        status.sessionTitle = files?.meta.displayTitle
         status.warning = nil
         if lowDisk { status.warning = "Less than 2 GB free" }
         else if running {
@@ -352,8 +358,6 @@ public final class RecordingEngine: @unchecked Sendable {
             else if let fixed = settings.micDeviceUID, mic.device?.uid != fixed { status.warning = "Selected microphone unavailable or overridden" }
         }
         if stopped { return }
-        if !running || now < wakeAt { status.state = .paused }
-        else if files != nil { status.state = .recording }
-        else { status.state = status.warning == nil ? .idle : .error }
+        status.state = manual.state == .recording && !running ? .paused : manual.state
     }
 }

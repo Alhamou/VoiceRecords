@@ -150,11 +150,11 @@ private struct RecorderStatusBadge: View {
 
     private var label: String {
         guard let status = model.recorder else { return model.recorderError ?? "…" }
-        if status.userPaused { return "Paused" }
+        if status.state == .paused { return "Paused" }
         if let warning = status.warning { return warning }
         switch status.state {
-        case .recording: return "Recording · " + Format.duration(status.sessionDuration)
-        case .idle: return "Waiting for sound"
+        case .recording: return "Recording · " + Format.duration(status.recordedDuration)
+        case .idle: return "Idle"
         case .paused: return "Paused"
         case .error: return status.lastError ?? "Error"
         }
@@ -162,7 +162,7 @@ private struct RecorderStatusBadge: View {
 
     private var color: Color {
         guard let status = model.recorder else { return .gray }
-        if status.userPaused { return .gray }
+        if status.state == .paused { return .gray }
         if status.warning != nil || status.state == .error { return .yellow }
         return status.state == .recording ? .red : .green
     }

@@ -36,19 +36,23 @@ private final class RecorderEndpoint: NSObject, RecorderXPCProtocol {
         }
     }
 
-    func setPaused(_ paused: Bool, untilEpoch: Double, reply: @escaping (Bool) -> Void) {
-        engine.pause(paused, until: untilEpoch > 0 ? Date(timeIntervalSince1970: untilEpoch) : nil)
-        reply(true)
+    func start(reply: @escaping (Data) -> Void) {
+        reply((try? JSONEncoder().encode(engine.perform(.start))) ?? Data())
+    }
+    func pause(reply: @escaping (Data) -> Void) {
+        reply((try? JSONEncoder().encode(engine.perform(.pause))) ?? Data())
+    }
+    func resume(reply: @escaping (Data) -> Void) {
+        reply((try? JSONEncoder().encode(engine.perform(.resume))) ?? Data())
+    }
+    func stop(reply: @escaping (Data) -> Void) {
+        reply((try? JSONEncoder().encode(engine.perform(.stop))) ?? Data())
     }
     func reloadSettings(reply: @escaping (Bool) -> Void) {
         do { try engine.reloadSettings(); reply(true) } catch {
             Logger(subsystem: "de.hamou.VoiceRecords", category: "XPC").error("Reload settings failed: \(error.localizedDescription, privacy: .public)")
             reply(false)
         }
-    }
-    func closeCurrentSession(reply: @escaping (Bool) -> Void) {
-        engine.closeCurrentSession()
-        reply(true)
     }
     /// The prompt is shown for the recorder (attributed to VoiceRecords.app by TCC); the engine
     /// starts the mic on its next device scan once access is granted.

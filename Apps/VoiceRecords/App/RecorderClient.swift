@@ -42,23 +42,22 @@ enum RecorderClient {
         }.value
     }
 
-    @discardableResult
-    static func setPaused(_ paused: Bool, until: Date?) async throws -> Bool {
+    static func perform(_ command: RecordingEngine.Command) async throws -> RecorderStatus {
         try await Task.detached {
-            try call { recorder, done in
-                recorder.setPaused(paused, untilEpoch: until?.timeIntervalSince1970 ?? 0) { done($0) }
+            let data: Data = try call { recorder, done in
+                switch command {
+                case .start: recorder.start(reply: done)
+                case .pause: recorder.pause(reply: done)
+                case .resume: recorder.resume(reply: done)
+                case .stop: recorder.stop(reply: done)
+                }
             }
+            return try JSONDecoder().decode(RecorderStatus.self, from: data)
         }.value
     }
-
     @discardableResult
     static func reloadSettings() async throws -> Bool {
         try await Task.detached { try call { recorder, done in recorder.reloadSettings { done($0) } } }.value
-    }
-
-    @discardableResult
-    static func closeCurrentSession() async throws -> Bool {
-        try await Task.detached { try call { recorder, done in recorder.closeCurrentSession { done($0) } } }.value
     }
 
     static func requestMicPermission() async throws -> Bool {

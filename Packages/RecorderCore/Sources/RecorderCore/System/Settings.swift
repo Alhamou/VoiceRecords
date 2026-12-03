@@ -10,11 +10,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var recordSystem = true
     public var recordMic = true
     public var excludedBundleIDs: [String] = []
-    public var systemThresholdDb = -55.0
-    public var micThresholdDb = -45.0
-    public var silenceTimeoutSec = 30.0
     public var maxSegmentMinutes = 10.0
-    public var continuousMode = false
     public var storageRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/VoiceRecords").path
     public var retentionDays = 30
     public var maxStorageGB = 20.0
@@ -42,8 +38,7 @@ public struct Settings: Codable, Equatable, Sendable {
         else { throw CocoaError(.propertyListReadCorrupt) }
         defaults.merge(overrides) { _, new in new }
         let settings = try JSONDecoder().decode(Self.self, from: JSONSerialization.data(withJSONObject: defaults))
-        guard (0.1...3600).contains(settings.silenceTimeoutSec),
-              (0.0001...1440).contains(settings.maxSegmentMinutes),
+        guard (0.0001...1440).contains(settings.maxSegmentMinutes),
               settings.maxStorageGB >= 0, settings.retentionDays >= 0,
               settings.systemBitrate > 0, settings.micBitrate > 0, !settings.storageRoot.isEmpty
         else { throw CocoaError(.propertyListReadCorrupt) }

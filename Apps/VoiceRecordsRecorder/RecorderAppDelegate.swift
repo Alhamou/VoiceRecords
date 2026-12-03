@@ -11,20 +11,13 @@ final class RecorderAppDelegate: NSObject, NSApplicationDelegate {
     private var startup: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = StatusItemController(actions: .init(
-            pause: { [engine] until in engine.pause(true, until: until) },
-            resume: { [engine] in engine.pause(false, until: nil) },
-            saveNow: { [engine] in engine.closeCurrentSession() }))
+        engine.launch()
+        statusItem = StatusItemController { [engine] command in engine.perform(command) }
         listener.start()
         power = PowerMonitor { [engine] suspended, afterWake in
             engine.power(suspended: suspended, afterWake: afterWake)
         }
         startup = Task {
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                _ = await AVCaptureDevice.requestAccess(for: .audio)
-            }
-            guard !Task.isCancelled else { return }
-            engine.start()
             while !Task.isCancelled {
                 statusItem?.update(engine.snapshot())
                 try? await Task.sleep(for: .seconds(1))

@@ -5,12 +5,7 @@ import RecorderCore
 /// main app is not running. Rebuilt from the latest `RecorderStatus` every second (live while open).
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
-    struct Actions {
-        var pause: (Date?) -> Void          // nil = until I resume
-        var resume: () -> Void
-        var saveNow: () -> Void
-    }
-
+    typealias Actions = (RecordingEngine.Command) -> RecorderStatus
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private let actions: Actions
@@ -20,7 +15,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private static let micPrivacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
     private static let audioPrivacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
 
-    init(actions: Actions) {
+    init(actions: @escaping Actions) {
         self.actions = actions
         super.init()
         menu.delegate = self
@@ -47,29 +42,27 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         let (_, _, title) = Self.appearance(status)
         var headline = title
-        if status.state == .recording { headline += " · " + Self.clock(status.sessionDuration) }
+        if status.state == .recording { headline += " · " + Self.clock(status.recordedDuration) }
         header(headline)
 
         menu.addItem(.separator())
+        if status.state == .recording {
         meter("Mic", device: status.micDeviceName, level: status.micLevelDBFS)
         meter("System", device: status.outputDeviceName, level: status.systemLevelDBFS)
 
+        }
         if let fix = permissionFix() {
             menu.addItem(.separator())
             add(fix.title, #selector(openPrivacy(_:))).representedObject = fix.url
         }
 
         menu.addItem(.separator())
-        if status.userPaused {
-            add("Resume Recording", #selector(resume))
-        } else {
-            add("Pause for 15 Minutes", #selector(pause(_:))).tag = 15
-            add("Pause for 1 Hour", #selector(pause(_:))).tag = 60
-            add("Pause Until I Resume", #selector(pause(_:))).tag = 0
+        switch status.state {
+        case .idle: add("Start Recording", #selector(start))
+        case .recording: add("Pause", #selector(pause)); add("Stop", #selector(stop))
+        case .paused: add("Resume", #selector(resume)); add("Stop", #selector(stop))
+        case .error: break
         }
-        let save = add("Save Current Recording Now", #selector(saveNow))
-        save.isEnabled = status.state == .recording
-
         menu.addItem(.separator())
         add("Open Library…", #selector(openLibrary))
         add("Settings…", #selector(openSettings))
@@ -120,11 +113,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     // MARK: actions
 
-    @objc private func pause(_ sender: NSMenuItem) {
-        actions.pause(sender.tag == 0 ? nil : Date().addingTimeInterval(TimeInterval(sender.tag * 60)))
-    }
-    @objc private func resume() { actions.resume() }
-    @objc private func saveNow() { actions.saveNow() }
+    @objc private func start() { update(actions(.start)) }
+    @objc private func pause() { update(actions(.pause)) }
+    @objc private func resume() { update(actions(.resume)) }
+    @objc private func stop() { update(actions(.stop)) }
     @objc private func openPrivacy(_ sender: NSMenuItem) {
         if let url = sender.representedObject as? URL { NSWorkspace.shared.open(url) }
     }
@@ -133,18 +125,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     // MARK: formatting
 
-    static func appearance(_ status: RecorderStatus) -> (icon: String, color: NSColor, title: String) {
-        if status.userPaused {
-            let until = status.pausedUntil.map { "Paused until " + $0.formatted(date: .omitted, time: .shortened) }
-            return ("mic.slash", .secondaryLabelColor, until ?? "Paused")
-        }
-        if status.warning != nil || status.state == .error {
-            return ("exclamationmark.triangle.fill", .systemYellow, status.state == .recording ? "Recording (with a problem)" : "Needs attention")
-        }
+    static func appearance(_ status: RecorderStatus) -> (icon: String, color: NSColor?, title: String) {
         switch status.state {
         case .recording: return ("record.circle.fill", .systemRed, "Recording")
-        case .paused: return ("mic.slash", .secondaryLabelColor, "Paused")
-        case .idle: return ("waveform", .systemGray, "Waiting for sound")
+        case .paused: return ("pause.fill", nil, "Paused")
+        case .idle: return ("waveform", nil, "Idle")
         case .error: return ("exclamationmark.triangle.fill", .systemYellow, "Recording error")
         }
     }

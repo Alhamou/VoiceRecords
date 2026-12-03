@@ -14,7 +14,7 @@ public struct RecordingStore: Sendable {
         let id = format.string(from: date) + "_" + UUID().uuidString.lowercased()
         let folder = day.appendingPathComponent(id)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let meta = SessionMeta(id: id, startedAt: date,
+        let meta = SessionMeta(title: SessionMeta.defaultTitle(date), id: id, startedAt: date,
                                appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")
         try save(meta, in: folder)
         return (folder, meta)
@@ -54,8 +54,8 @@ public struct RecordingStore: Sendable {
         return entries.sorted { $0.meta.startedAt > $1.meta.startedAt }
     }
 
-    func recover() throws {
-        for (folder, var meta) in try sessions() where meta.state == .recording {
+    func recover(except id: String? = nil) throws {
+        for (folder, var meta) in try sessions() where meta.state == .recording && meta.id != id {
             meta.state = .interrupted
             meta.endedAt = meta.parts.last.map { $0.start.addingTimeInterval($0.duration) } ?? meta.startedAt
             try save(meta, in: folder)

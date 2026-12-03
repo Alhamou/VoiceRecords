@@ -17,7 +17,7 @@ public struct RecorderStatus: Codable, Sendable {
     public var warning: String?
     public var audibleBundleIDs: [String] = []
     public var currentSessionID: String?
-    public var sessionDuration: TimeInterval = 0
+    public var recordedDuration: TimeInterval = 0
     public var micLevelDBFS: Double?
     public var systemLevelDBFS: Double?
     public var micDeviceName: String?
@@ -27,8 +27,8 @@ public struct RecorderStatus: Codable, Sendable {
     public var ringBufferOverflowCount = 0
     public var lastError: String?
     public var freeDiskSpaceBytes: Int64?
-    public var userPaused = false
-    public var pausedUntil: Date?
+    public var pausedDuration: TimeInterval = 0
+    public var sessionTitle: String?
 
     public init() {}
 }

@@ -85,7 +85,6 @@ struct SettingsView: View {
         TabView {
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }
             SourcesTab(model: model).tabItem { Label("Sources", systemImage: "mic") }
-            DetectionTab(model: model).tabItem { Label("Detection", systemImage: "waveform.badge.magnifyingglass") }
             StorageTab(model: model).tabItem { Label("Storage", systemImage: "internaldrive") }
         }
         .frame(width: 560)
@@ -189,37 +188,6 @@ private struct ExcludedApps: View {
             if !id.isEmpty, !ids.contains(id) { ids.append(id) }
             choice = ""
         }
-    }
-}
-
-private struct DetectionTab: View {
-    @Bindable var model: SettingsModel
-    var body: some View {
-        Form {
-            Toggle("Record continuously (don't skip silence)", isOn: $model.settings.continuousMode)
-            Group {
-                LabeledContent("System sound threshold") {
-                    Slider(value: $model.settings.systemThresholdDb, in: -80 ... -20, step: 1)
-                    Text("\(Int(model.settings.systemThresholdDb)) dB").monospacedDigit().frame(width: 56)
-                }
-                LabeledContent("Microphone threshold") {
-                    Slider(value: $model.settings.micThresholdDb, in: -80 ... -20, step: 1)
-                    Text("\(Int(model.settings.micThresholdDb)) dB").monospacedDigit().frame(width: 56)
-                }
-                LabeledContent("End a recording after silence of") {
-                    Stepper("\(Int(model.settings.silenceTimeoutSec)) s",
-                            value: $model.settings.silenceTimeoutSec, in: 5...600, step: 5)
-                }
-            }
-            .disabled(model.settings.continuousMode)
-            LabeledContent("Split files every") {
-                Stepper("\(Int(model.settings.maxSegmentMinutes)) min",
-                        value: $model.settings.maxSegmentMinutes, in: 1...60, step: 1)
-            }
-            Text("Lower thresholds catch quieter sound. Shorter files lose less if the Mac crashes.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .formStyle(.grouped)
     }
 }
 

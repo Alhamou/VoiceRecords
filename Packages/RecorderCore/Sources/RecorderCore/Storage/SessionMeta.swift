@@ -30,6 +30,16 @@ public struct SessionMeta: Codable, Equatable, Sendable {
         public var bundleID: String
         public var name: String
     }
+    public var title: String?
+    public var displayTitle: String {
+        title ?? Self.defaultTitle(startedAt)
+    }
+    static func defaultTitle(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.dateFormat = "'Recording' d MMM yyyy, HH:mm"
+        return formatter.string(from: date)
+    }
     public var id: String
     public var startedAt: Date
     public var endedAt: Date?

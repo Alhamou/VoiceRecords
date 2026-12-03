@@ -6,9 +6,11 @@ public enum RecorderService {
 }
 
 @objc public protocol RecorderXPCProtocol {
+    func start(reply: @escaping (Data) -> Void)
+    func pause(reply: @escaping (Data) -> Void)
+    func resume(reply: @escaping (Data) -> Void)
+    func stop(reply: @escaping (Data) -> Void)
     func status(reply: @escaping (Data) -> Void)
-    func setPaused(_ paused: Bool, untilEpoch: Double, reply: @escaping (Bool) -> Void)
     func reloadSettings(reply: @escaping (Bool) -> Void)
-    func closeCurrentSession(reply: @escaping (Bool) -> Void)
     func requestMicPermission(reply: @escaping (Bool) -> Void)
 }

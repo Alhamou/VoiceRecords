@@ -95,16 +95,12 @@ final class LibraryModel {
     // MARK: recording controls
 
     private(set) var inputs: [AudioDeviceInfo] = AudioDevices.inputs()
-    var isRecordingOn: Bool { Agent.status == "enabled" && recorder?.userPaused == false }
+    var isRecordingOn: Bool { recorder?.currentSessionID != nil }
 
     func setRecording(_ on: Bool) async {
         do {
-            if on {
-                if Agent.status != "enabled" { try Agent.service.register() }
-                try await RecorderClient.setPaused(false, until: nil)
-            } else {
-                try await RecorderClient.setPaused(true, until: nil)
-            }
+            if on && Agent.status != "enabled" { try Agent.service.register() }
+            recorder = try await RecorderClient.perform(on ? .start : .stop)
         } catch { recorderError = error.localizedDescription }
         await refreshRecorder()
     }
