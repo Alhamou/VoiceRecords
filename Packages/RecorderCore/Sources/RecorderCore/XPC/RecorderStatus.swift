@@ -1,0 +1,23 @@
+import Foundation
+
+public struct RecorderStatus: Codable, Sendable {
+    public enum State: String, Codable, Sendable { case idle, recording, paused, error }
+    public enum Permission: String, Codable, Sendable {
+        case unknown, notDetermined, granted, denied, restricted, probablyDenied
+    }
+
+    public var state: State = .idle
+    public var currentSessionID: String?
+    public var sessionDuration: TimeInterval = 0
+    public var micLevelDBFS: Double?
+    public var systemLevelDBFS: Double?
+    public var micDeviceName: String?
+    public var outputDeviceName: String?
+    public var microphonePermission: Permission = .unknown
+    public var systemAudioPermission: Permission = .unknown
+    public var ringBufferOverflowCount = 0
+    public var lastError: String?
+    public var freeDiskSpaceBytes: Int64?
+
+    public init() {}
+}

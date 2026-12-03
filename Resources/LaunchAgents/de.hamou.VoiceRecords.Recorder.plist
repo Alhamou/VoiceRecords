@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>de.hamou.VoiceRecords</string>
+	</array>
+	<key>BundleProgram</key>
+	<string>Contents/Library/LoginItems/VoiceRecordsRecorder.app/Contents/MacOS/VoiceRecordsRecorder</string>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>de.hamou.VoiceRecords.Recorder</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>MachServices</key>
+	<dict>
+		<key>de.hamou.VoiceRecords.Recorder.xpc</key>
+		<true/>
+	</dict>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>

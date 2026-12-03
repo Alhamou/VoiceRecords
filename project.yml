@@ -1,0 +1,60 @@
+name: VoiceRecords
+options:
+  deploymentTarget:
+    macOS: "15.0"
+packages:
+  RecorderCore:
+    path: Packages/RecorderCore
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    DEVELOPMENT_TEAM: 9YQSNGHYX6
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_APP_SANDBOX: NO
+    INFOPLIST_FILE: Apps/$(TARGET_NAME)/Info.plist
+    CODE_SIGN_ENTITLEMENTS: Apps/$(TARGET_NAME)/$(TARGET_NAME).entitlements
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: "0.1"
+  configs:
+    Debug:
+      CODE_SIGN_IDENTITY: Apple Development
+    Release:
+      CODE_SIGN_IDENTITY: Developer ID Application
+targets:
+  VoiceRecordsRecorder:
+    type: application
+    platform: macOS
+    sources: [Apps/VoiceRecordsRecorder]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: de.hamou.VoiceRecords.Recorder
+    dependencies:
+      - package: RecorderCore
+  VoiceRecords:
+    type: application
+    platform: macOS
+    sources:
+      - Apps/VoiceRecords
+      - path: Resources/LaunchAgents
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: de.hamou.VoiceRecords
+    dependencies:
+      - package: RecorderCore
+      - target: VoiceRecordsRecorder
+        embed: true
+        link: false
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Library/LoginItems
+schemes:
+  VoiceRecords:
+    build:
+      targets:
+        VoiceRecords: all
+        VoiceRecordsRecorder: all
