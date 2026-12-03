@@ -1,0 +1,162 @@
+import AVFAudio
+import Foundation
+import Testing
+@testable import RecorderCore
+
+private func temp() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+@Test func detectionAndTrim() {
+    var settings = Settings()
+    settings.silenceTimeoutSec = 3
+    let recorder = SessionRecorder(settings: settings)
+    let vad = VoiceActivityDetector(settings: settings)
+    var written: [AudioBlock] = []
+    var opens: [Int] = [], closes = 0
+    for i in 0..<61 {
+        let value: Float = i == 30 ? 0.1 : Float(i) * 0.000001
+        let block = AudioBlock(start: i * 4800, system: Array(repeating: 0, count: 9600),
+                               mic: Array(repeating: value, count: 4800))
+        let level = LevelMeter(block.mic)
+        if i == 30 { #expect(abs(level.rms + 20) < 0.001 && abs(level.peak + 20) < 0.001) }
+        for event in recorder.process(block, at: .distantPast, active: vad.active(system: LevelMeter(block.system), mic: level)) {
+            switch event {
+            case .open(let start): opens.append(start)
+            case .audio(let data): written.append(data)
+            case .close: closes += 1
+            case .roll: Issue.record("Unexpected roll")
+            }
+        }
+    }
+    #expect(opens == [48_000])
+    #expect(closes == 1)
+    #expect(written.count == 41)
+    #expect(written.first?.mic.first == Float(10) * 0.000001)
+    #expect(written.last?.start == 50 * 4800)
+}
+
+@Test func continuousRollAndPause() {
+    var settings = Settings()
+    settings.continuousMode = true
+    settings.maxSegmentMinutes = 7 / (60 * 48_000.0)
+    let recorder = SessionRecorder(settings: settings)
+    let values = (0..<24).map(Float.init)
+    let block = AudioBlock(start: 0, system: values.flatMap { [$0, -$0] }, mic: values)
+    var segments: [[Float]] = [[]]
+    for event in recorder.process(block, at: .distantPast, active: false) {
+        switch event {
+        case .roll: segments.append([])
+        case .audio(let audio): segments[segments.count-1] += audio.mic
+        default: break
+        }
+    }
+    #expect(segments.map(\.count) == [7, 7, 7, 3])
+    #expect(segments.flatMap { $0 } == values)
+    #expect(recorder.pause(until: .distantFuture).count == 1)
+    #expect(recorder.process(block, at: .distantPast, active: true).isEmpty)
+    #expect(!recorder.process(block, at: .distantFuture, active: true).isEmpty)
+}
+
+@Test func alignment() {
+    var timeline = SampleTimeline(channels: 1)
+    timeline.append(start: 98, samples: [0,1,2,3,4])
+    timeline.append(start: 105, samples: [5,6,7])
+    #expect(timeline.take(start: 100, frames: 6) == [2,3,4,0,0,5])
+    #expect(timeline.take(start: 106, frames: 3) == [6,7,0])
+}
+
+@Test(arguments: [24_000, 44_100, 48_000]) func encodedDuration(rate: Int) throws {
+    let folder = try temp()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for channels in [1,2] {
+        let file = folder.appendingPathComponent("audio-\(channels).m4a")
+        let writer = try SegmentWriter(url: file, channels: channels, bitrate: channels == 1 ? 64_000 : 96_000)
+        let converter = try PCMConverter(rate: Double(rate), channels: channels, outputChannels: channels)
+        var total = 0
+        for _ in 0..<10 {
+            let pcm = try converter.convert(Array(repeating: 0.2, count: channels * rate / 10))
+            total += pcm.count / channels
+            try writer.write(pcm)
+        }
+        let tail = try converter.convert(nil)
+        total += tail.count / channels
+        try writer.write(tail)
+        writer.close()
+        #expect(total == 48_000)
+        let result = try AVAudioFile(forReading: file)
+        #expect(result.length == 48_000)
+        #expect(result.fileFormat.sampleRate == 48_000)
+    }
+}
+
+@Test func recoveryAndRetention() throws {
+    let folder = try temp()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = RecordingStore(root: folder)
+    let now = Date()
+    let (dir, initial) = try store.open(at: now.addingTimeInterval(-100_000))
+    var meta = initial
+    let track = SessionMeta.Track(file: "mic-part-001.m4a", channels: 1)
+    meta.parts = [.init(index: 1, start: meta.startedAt, duration: 60, system: track, mic: track)]
+    meta.micDeviceChanges = [.init(time: meta.startedAt, device: .init(deviceName: "USB", deviceUID: "usb", sampleRate: 44_100))]
+    meta.audibleApps = [.init(bundleID: "test", name: "test")]
+    try store.save(meta, in: dir)
+    #expect(try store.sessions().first?.1 == meta)
+    try store.recover()
+    let recovered = try #require(store.sessions().first?.1)
+    #expect(recovered.state == .interrupted)
+    #expect(recovered.endedAt == meta.startedAt.addingTimeInterval(60))
+    var settings = Settings()
+    settings.retentionDays = 1
+    let (fresh, original) = try store.open(at: now)
+    var recent = original
+    recent.state = .complete
+    try store.save(recent, in: fresh)
+    let (star, saved) = try store.open(at: now.addingTimeInterval(-200_000))
+    var starred = saved
+    starred.state = .complete
+    starred.starred = true
+    try store.save(starred, in: star)
+    var removed: [URL] = []
+    let manager = RetentionManager(store: store)
+    try manager.run(now: now, settings: settings) { removed.append($0) }
+    #expect(removed.map(\.lastPathComponent) == [meta.id])
+    settings.maxStorageGB = 0
+    removed = []
+    try manager.run(now: now, settings: settings) { removed.append($0) }
+    #expect(removed.map(\.lastPathComponent) == [meta.id, recent.id])
+    #expect(RetentionManager.lowDisk(1_999_999_999))
+}
+
+@Test func micSelection() {
+    let devices = [InputDevice(id: 1, uid: "bt", name: "", transport: .bluetooth),
+                   InputDevice(id: 2, uid: "usb", name: "", transport: .usb),
+                   InputDevice(id: 3, uid: "mac", name: "", transport: .builtIn),
+                   InputDevice(id: 4, uid: "virtual", name: "", transport: .virtual)]
+    var settings = Settings()
+    func pick(_ id: UInt32, _ calls: [UInt32]) -> UInt32? {
+        MicCapture.select(devices: devices, defaultID: id, calls: calls, settings: settings)?.id
+    }
+    #expect(pick(1, []) == 2)
+    #expect(pick(2, [1]) == 1)
+    #expect(pick(1, [4]) == 1)
+    settings.preferredMicUID = "mac"
+    #expect(pick(1, []) == 3)
+    settings.bluetoothMic = .always
+    #expect(pick(1, []) == 1)
+    settings.bluetoothMic = .never
+    #expect(pick(1, [1]) == 3)
+}
+
+@Test func partialSettings() throws {
+    let folder = try temp()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("settings.json")
+    #expect(try Settings.load(from: url).bluetoothMic == .duringCallsOnly)
+    try Data(#"{"tapClock":"defaultOutput"}"#.utf8).write(to: url)
+    let loaded = try Settings.load(from: url)
+    #expect(loaded.tapClock == .defaultOutput && loaded.recordSystem)
+}

@@ -77,3 +77,12 @@ for source in system mic; do
   afplay "$clip"
 done
 ```
+
+## Where the spike went (end of Phase 2)
+
+The spike was removed after Phase 2. Its logic now lives in `Packages/RecorderCore`:
+tap + aggregate + buffer location → `Audio/SystemAudioTap.swift`, capture tracks and rate checks →
+`Audio/CaptureTrack.swift`, ring buffer → `Audio/RingBuffer.swift`. The device switch tool moved to
+`scripts/tools/audio-switch.swift`. Phase 2 live test also confirmed the fixed-clock experiment:
+`tapClock = builtInOutput` (Mac mini Speakers clock) captures audio played on AirPods, Echo Dot and
+Mac mini Speakers at 48 kHz without rebuilding the tap on output switches, so it is the default.

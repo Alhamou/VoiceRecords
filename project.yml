@@ -17,6 +17,7 @@ settings:
     CODE_SIGN_ENTITLEMENTS: Apps/$(TARGET_NAME)/$(TARGET_NAME).entitlements
     CURRENT_PROJECT_VERSION: 1
     MARKETING_VERSION: "0.1"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   configs:
     Debug:
       CODE_SIGN_IDENTITY: Apple Development
@@ -26,7 +27,9 @@ targets:
   VoiceRecordsRecorder:
     type: application
     platform: macOS
-    sources: [Apps/VoiceRecordsRecorder]
+    sources:
+      - Apps/VoiceRecordsRecorder
+      - Resources/Assets.xcassets
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: de.hamou.VoiceRecords.Recorder
     dependencies:
@@ -36,6 +39,7 @@ targets:
     platform: macOS
     sources:
       - Apps/VoiceRecords
+      - Resources/Assets.xcassets
       - path: Resources/LaunchAgents
         buildPhase:
           copyFiles:

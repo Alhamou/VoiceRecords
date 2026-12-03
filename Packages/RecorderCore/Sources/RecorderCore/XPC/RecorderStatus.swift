@@ -7,6 +7,15 @@ public struct RecorderStatus: Codable, Sendable {
     }
 
     public var state: State = .idle
+    public var tapClock: String?
+    public var clockDeviceName: String?
+    public var micDeviceUID: String?
+    public var systemInputRate: Double?
+    public var micInputRate: Double?
+    public var systemPeakDBFS: Double?
+    public var micPeakDBFS: Double?
+    public var warning: String?
+    public var audibleBundleIDs: [String] = []
     public var currentSessionID: String?
     public var sessionDuration: TimeInterval = 0
     public var micLevelDBFS: Double?

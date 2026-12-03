@@ -9,6 +9,7 @@ public final class RingBuffer: @unchecked Sendable {
     public let channels: Int
     private let samples: UnsafeMutablePointer<Atomic<UInt32>>
     private let times: UnsafeMutablePointer<Atomic<UInt64>>
+    private let offsets: UnsafeMutablePointer<Atomic<Int>>
     private let reserved = Atomic<Int>(0)
     private let published = Atomic<Int>(0)
     private let consumed = Atomic<Int>(0)
@@ -27,6 +28,8 @@ public final class RingBuffer: @unchecked Sendable {
         self.capacity = capacity
         self.channels = channels
         samples = .allocate(capacity: capacity * channels)
+        offsets = .allocate(capacity: capacity)
+        for i in 0..<capacity { (offsets + i).initialize(to: Atomic(0)) }
         times = .allocate(capacity: capacity)
         for i in 0..<(capacity * channels) { (samples + i).initialize(to: Atomic(0)) }
         for i in 0..<capacity { (times + i).initialize(to: Atomic(0)) }
@@ -37,6 +40,8 @@ public final class RingBuffer: @unchecked Sendable {
         samples.deallocate()
         times.deinitialize(count: capacity)
         times.deallocate()
+        offsets.deinitialize(count: capacity)
+        offsets.deallocate()
     }
 
     public func push(_ input: UnsafePointer<AudioBufferList>, first: Int, hostTime: UInt64) {
@@ -65,7 +70,10 @@ public final class RingBuffer: @unchecked Sendable {
             let source = buffers[first + plane].mData!.assumingMemoryBound(to: Float.self)
             for frame in skip..<frames {
                 let slot = (start + frame) % capacity
-                if plane == 0 { times[slot].store(hostTime, ordering: .sequentiallyConsistent) }
+                if plane == 0 {
+                    times[slot].store(hostTime, ordering: .sequentiallyConsistent)
+                    offsets[slot].store(frame, ordering: .sequentiallyConsistent)
+                }
                 for channel in 0..<width {
                     samples[slot * channels + plane * width + channel].store(
                         source[frame * width + channel].bitPattern, ordering: .sequentiallyConsistent)
@@ -76,12 +84,13 @@ public final class RingBuffer: @unchecked Sendable {
     }
 
     // Interleaved destination belongs to the writer. Returns the first chunk's host time.
-    public func read(into output: UnsafeMutablePointer<Float>, limit: Int) -> (frames: Int, time: UInt64) {
+    public func read(into output: UnsafeMutablePointer<Float>, limit: Int, hostTicksPerFrame: Double = 0) -> (frames: Int, time: UInt64) {
         let oldest = max(0, reserved.load(ordering: .sequentiallyConsistent) - capacity)
         let start = max(oldest, consumed.load(ordering: .relaxed))
         let count = min(limit, published.load(ordering: .sequentiallyConsistent) - start)
         guard count > 0 else { return (0, 0) }
-        let time = times[start % capacity].load(ordering: .sequentiallyConsistent)
+        let time = times[start % capacity].load(ordering: .sequentiallyConsistent) +
+            UInt64((Double(offsets[start % capacity].load(ordering: .sequentiallyConsistent)) * hostTicksPerFrame).rounded())
         for frame in 0..<count {
             let slot = (start + frame) % capacity
             for channel in 0..<channels {
