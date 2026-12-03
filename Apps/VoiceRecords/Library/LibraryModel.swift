@@ -56,7 +56,6 @@ final class LibraryModel {
     private(set) var recorderError: String?
     var search = ""
     var selectedSession: String?
-    var showAll = false
     var selectedDevices: (mic: String?, output: String?) = (nil, nil)
     private var all: [SessionItem] = []
     private var store: RecordingStore { RecordingStore(root: URL(fileURLWithPath: settings.storageRoot)) }
@@ -65,7 +64,7 @@ final class LibraryModel {
         let query = search.trimmingCharacters(in: .whitespaces)
         return days.compactMap { group in
             let matches = group.sessions.filter { item in
-                (showAll || item.duration > 0) && (query.isEmpty ||
+                item.duration > 0 && (query.isEmpty ||
                 ([item.meta.displayTitle, item.start.formatted()] + item.appNames).contains { $0.localizedCaseInsensitiveContains(query) })
             }
             return matches.isEmpty ? nil : DayGroup(day: group.day, sessions: matches)

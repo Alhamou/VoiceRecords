@@ -45,10 +45,6 @@ struct LibraryView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                Toggle("Show all recordings", isOn: $model.showAll).controlSize(.small)
-                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
-            }
             .navigationSplitViewColumnWidth(288)   // fixed: rows never re-wrap while it animates
             .toolbar(removing: .sidebarToggle)
         } detail: {
