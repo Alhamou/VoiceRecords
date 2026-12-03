@@ -44,6 +44,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var headline = title
         if status.state == .recording { headline += " · " + Self.clock(status.recordedDuration) }
         header(headline)
+        if let saving = status.compression {
+            let line = NSMenuItem(title: "Saving recording… \(Int(saving.progress * 100)) %", action: nil, keyEquivalent: "")
+            line.isEnabled = false
+            menu.addItem(line)
+        }
 
         menu.addItem(.separator())
         if status.state == .recording {

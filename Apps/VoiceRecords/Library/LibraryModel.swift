@@ -90,8 +90,11 @@ final class LibraryModel {
 
     func refreshRecorder() async {
         do {
-            recorder = try await RecorderClient.status()
+            let latest = try await RecorderClient.status()
+            let savingChanged = latest.compression?.sessionID != recorder?.compression?.sessionID
+            recorder = latest
             recorderError = recorder?.state == .error ? recorder?.lastError : nil
+            if savingChanged { await reload() }
         } catch {
             recorder = nil
             recorderError = "Recorder not reachable"

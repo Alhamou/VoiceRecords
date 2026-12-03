@@ -1,8 +1,10 @@
 import AVFoundation
 
 enum SessionCompression {
-    static func finish(folder: URL, meta: SessionMeta, quality: Settings.Quality) async throws {
+    static func finish(folder: URL, meta: SessionMeta, quality: Settings.Quality,
+                       progress: @Sendable (Double) async -> Void = { _ in }) async throws {
         guard !meta.parts.isEmpty, meta.finalFile == nil, meta.state != .recording else { return }
+        await progress(0)
         let store = RecordingStore(root: folder.deletingLastPathComponent())
         var pending = meta
         pending.interrupted = meta.state == .interrupted || meta.interrupted == true
@@ -45,7 +47,7 @@ enum SessionCompression {
             AudioRender.Stream(tracks: [track], channels: source == .system ? quality.channels : 1,
                                bitrate: quality.bitrate(for: source))
         }
-        try await AudioRender.render(asset: composition, streams: streams, to: temp)
+        try await AudioRender.render(asset: composition, streams: streams, to: temp, progress: progress)
         let result = AVURLAsset(url: temp)
         let encoded = try await result.loadTracks(withMediaType: .audio)
         guard encoded.count == streams.count else { throw CocoaError(.fileReadCorruptFile) }
@@ -79,5 +81,6 @@ enum SessionCompression {
         for part in meta.parts {
             for track in [part.system, part.mic] { try fm.removeItem(at: folder.appendingPathComponent(track.file)) }
         }
+        await progress(1)
     }
 }

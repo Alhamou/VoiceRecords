@@ -173,6 +173,16 @@ private func temp() throws -> URL {
     #expect(reopened.duration == 0.2)
 }
 
+private actor ProgressHistory {
+    var values: [Double] = []
+    func record(_ fraction: Double) { values.append(fraction) }
+    func checkCompleted() {
+        #expect(values.first == 0 && values.last == 1)
+        #expect(values.contains { $0 > 0 && $0 < 1 })
+        #expect(values == values.sorted())
+    }
+}
+
 @Test(arguments: Settings.Quality.allCases) func finalCompression(quality: Settings.Quality) async throws {
     let root = try temp()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -191,7 +201,11 @@ private func temp() throws -> URL {
         if second == 4 { try files.roll() }
     }
     try files.close()
-    try await SessionCompression.finish(folder: files.folder, meta: files.meta, quality: quality)
+    let compression = ProgressHistory()
+    try await SessionCompression.finish(folder: files.folder, meta: files.meta, quality: quality) {
+        await compression.record($0)
+    }
+    await compression.checkCompleted()
     let meta = try #require(store.browse().first?.meta)
     let file = files.folder.appendingPathComponent("recording.m4a")
     #expect(meta.finalTracks == [.system, .mic])
@@ -207,7 +221,11 @@ private func temp() throws -> URL {
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.folder.path).sorted() == ["meta.json", "recording.m4a"])
     for selection in SessionExport.Selection.allCases {
         let destination = root.appendingPathComponent("export.m4a")
-        try await SessionExport.write(file: file, meta: meta, selection: selection, to: destination)
+        let export = ProgressHistory()
+        try await SessionExport.write(file: file, meta: meta, selection: selection, to: destination) {
+            await export.record($0)
+        }
+        await export.checkCompleted()
         let exported = try await AVURLAsset(url: destination).loadTracks(withMediaType: .audio)
         #expect(exported.count == 1)
         try await checkTrack(try #require(exported.first), channels: quality.channels, duration: 10)
@@ -295,4 +313,31 @@ private func checkTrack(_ track: AVAssetTrack, channels: Int, duration: Double) 
     meta.finalQuality = nil
     try await SessionExport.write(file: file, meta: meta, selection: .both, to: destination)
     #expect(try Data(contentsOf: file) == Data(contentsOf: destination))
+}
+
+@Test(arguments: [false, true]) func cancelExportRemovesPartialFile(legacy: Bool) async throws {
+    let root = try temp()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = try SessionFiles(store: RecordingStore(root: root), settings: Settings(), date: Date())
+    let samples = [Float](repeating: 0.125, count: 48_000)
+    try files.write(.init(start: 0, system: samples + samples, mic: samples), at: Date(),
+                    output: nil, input: nil, changes: [], apps: [])
+    try files.close()
+    let source = files.folder.appendingPathComponent(files.meta.parts[0].mic.file)
+    var meta = files.meta
+    meta.finalTracks = legacy ? nil : [.mic]
+    let destination = root.appendingPathComponent("export.m4a")
+    let original = Data("existing destination".utf8)
+    try original.write(to: destination)
+    let contents = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+    let job = Task {
+        try await SessionExport.write(file: source, meta: meta, selection: legacy ? .both : .mic, to: destination) { fraction in
+            if fraction > 0 && fraction < 1 {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+    }
+    await #expect(throws: CancellationError.self) { try await job.value }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == contents)
+    #expect(try Data(contentsOf: destination) == original)
 }

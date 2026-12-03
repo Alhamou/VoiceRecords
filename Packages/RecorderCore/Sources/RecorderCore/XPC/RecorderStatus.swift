@@ -6,6 +6,12 @@ public struct RecorderStatus: Codable, Sendable {
         case unknown, notDetermined, granted, denied, restricted, probablyDenied
     }
 
+    public struct Compression: Codable, Sendable {
+        public let sessionID: String
+        public let progress: Double
+    }
+
+    public var compression: Compression?
     public var state: State = .idle
     public var tapClock: String?
     public var clockDeviceName: String?

@@ -20,9 +20,16 @@ struct LibraryView: View {
                                     Text(item.meta.displayTitle).font(.headline).lineLimit(1)
                                     if item.meta.starred { Image(systemName: "star.fill").imageScale(.small) }
                                 }
-                                Text([item.start.formatted(date: .omitted, time: .shortened), Format.duration(item.duration),
-                                      ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)].joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 4) {
+                                    Text(item.start.formatted(date: .omitted, time: .shortened) + " · " + Format.duration(item.duration) + " ·")
+                                    if let saving = model.recorder?.compression, saving.sessionID == item.id {
+                                        Text("Saving…")
+                                        ProgressView(value: saving.progress).frame(width: 48)
+                                    } else {
+                                        Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file))
+                                    }
+                                }
+                                .lineLimit(1).font(.caption).foregroundStyle(.secondary)
                                 if !item.appNames.isEmpty {
                                     HStack(spacing: 4) {
                                         ForEach(item.meta.audibleApps.prefix(3), id: \.bundleID) { app in
@@ -84,7 +91,7 @@ struct LibraryView: View {
         .task {
             while !Task.isCancelled {
                 await model.refreshRecorder()
-                try? await Task.sleep(for: .milliseconds(model.recorder?.state == .recording ? 100 : 800))
+                try? await Task.sleep(for: .milliseconds(model.recorder?.compression != nil ? 200 : model.recorder?.state == .recording ? 100 : 800))
             }
         }
     }
@@ -134,6 +141,10 @@ private struct RecordingPanel: View {
                     }
                         .buttonStyle(.borderedProminent)
                 }.controlSize(.large)
+            } else if let saving = status?.compression {
+                Text("Saving recording…").font(.title2)
+                ProgressView(value: saving.progress)
+                Text(saving.progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
             } else {
                 Button { Task { await model.perform(.start) } } label: {
                     Image(systemName: "record.circle").font(.system(size: 64)).foregroundStyle(.red)

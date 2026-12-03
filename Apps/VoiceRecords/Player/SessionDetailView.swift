@@ -7,8 +7,7 @@ struct SessionDetailView: View {
     let item: SessionItem
     let model: LibraryModel
     @Bindable var player: SessionPlayer
-    @State private var exporting = false
-    @State private var exportMessage: String?
+    @State private var exportJob: ExportJob?
     @State private var confirmDelete = false
     @State private var scrub: Double?
     @State private var title = ""
@@ -40,6 +39,7 @@ struct SessionDetailView: View {
                 if !Task.isCancelled { peaks = result ?? [] }
             }
         }
+        .sheet(item: $exportJob) { job in ExportProgressSheet(job: job) }
         .confirmationDialog("Move this recording to the Trash?", isPresented: $confirmDelete) {
             Button("Move to Trash", role: .destructive) { player.stop(); model.moveToTrash(item) }
         }
@@ -76,7 +76,7 @@ struct SessionDetailView: View {
                 }
             } label: { Image(systemName: "square.and.arrow.up") }
                 .accessibilityLabel("Export recording").help("Export…")
-                .disabled(item.meta.finalFile == nil || exporting)
+                .disabled(item.meta.finalFile == nil || exportJob != nil)
             Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
                 .accessibilityLabel("Delete recording").help("Move to Trash")
                 .disabled(item.isLive)
@@ -141,8 +141,6 @@ struct SessionDetailView: View {
             }
             .buttonStyle(.borderless)
             .imageScale(.large)
-            if exporting { ProgressView("Exporting…").controlSize(.small) }
-            if let exportMessage { Text(exportMessage).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(14)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
@@ -216,16 +214,58 @@ struct SessionDetailView: View {
             " " + item.start.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) + suffix + ".m4a"
         panel.nameFieldStringValue = panel.nameFieldStringValue.replacingOccurrences(of: ":", with: "-")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        exporting = true
-        exportMessage = nil
-        Task {
-            do {
-                try await SessionExport.write(file: file, meta: item.meta, selection: selection, to: url)
-                exportMessage = "Exported to \(url.lastPathComponent)"
-            } catch {
-                exportMessage = "Export failed: \(error.localizedDescription)"
+        exportJob = ExportJob(file: file, meta: item.meta, selection: selection, destination: url)
+    }
+}
+
+private struct ExportJob: Identifiable {
+    let id = UUID()
+    let file: URL
+    let meta: SessionMeta
+    let selection: SessionExport.Selection
+    let destination: URL
+}
+
+private struct ExportProgressSheet: View {
+    let job: ExportJob
+    @Environment(\.dismiss) private var dismiss
+    @State private var progress = 0.0
+    @State private var exportTask: Task<Void, Never>?
+    @State private var exported = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(exported ? "Exported" : errorMessage == nil ? "Exporting…" : "Export failed").font(.headline)
+            Text(job.destination.lastPathComponent).lineLimit(1).truncationMode(.middle)
+            if exported {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.destination]) }
+            } else if let errorMessage {
+                Text(errorMessage).foregroundStyle(.secondary)
+                Button("Close") { dismiss() }
+            } else {
+                HStack {
+                    ProgressView(value: progress)
+                    Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                }
+                Button("Cancel", role: .cancel) { exportTask?.cancel() }.keyboardShortcut(.cancelAction)
             }
-            exporting = false
+        }
+        .padding(24).frame(width: 360)
+        .onAppear { exportTask = Task { await run() } }
+        .onDisappear { exportTask?.cancel() }
+    }
+
+    private func run() async {
+        do {
+            try await SessionExport.write(file: job.file, meta: job.meta, selection: job.selection, to: job.destination) { value in
+                await MainActor.run { progress = value }
+            }
+            exported = true
+            try await Task.sleep(for: .seconds(3))
+            dismiss()
+        } catch {
+            if Task.isCancelled { dismiss() } else { errorMessage = error.localizedDescription }
         }
     }
 }

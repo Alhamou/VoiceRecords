@@ -188,11 +188,19 @@ public final class RecordingEngine: @unchecked Sendable {
     }
 
     private func compress(_ folder: URL, _ meta: SessionMeta) {
+        guard !meta.parts.isEmpty else { return }
+        let initial = RecorderStatus.Compression(sessionID: meta.id, progress: 0)
+        if status.compression == nil { status.compression = initial }
         let previous = compression
         let quality = settings.quality
-        compression = Task.detached(priority: .utility) { [log] in
+        compression = Task.detached(priority: .utility) { [self] in
             await previous?.value
-            do { try await SessionCompression.finish(folder: folder, meta: meta, quality: quality) }
+            defer { queue.sync { status.compression = nil } }
+            do {
+                try await SessionCompression.finish(folder: folder, meta: meta, quality: quality) { fraction in
+                    self.queue.sync { self.status.compression = .init(sessionID: meta.id, progress: fraction) }
+                }
+            }
             catch { log.error("Compression failed for \(meta.id): \(error.localizedDescription)") }
         }
     }

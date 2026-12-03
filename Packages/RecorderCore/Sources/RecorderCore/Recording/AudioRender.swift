@@ -8,9 +8,16 @@ enum AudioRender {
         let bitrate: Int
     }
 
-    static func render(asset: AVAsset, streams: [Stream], to url: URL) async throws {
+    static func render(asset: AVAsset, streams: [Stream], to url: URL,
+                       progress: @Sendable (Double) async -> Void) async throws {
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let reader = try AVAssetReader(asset: asset)
         let writer = try AVAssetWriter(url: url, fileType: .m4a)
+        defer {
+            if reader.status == .reading { reader.cancelReading() }
+            if writer.status == .writing { writer.cancelWriting() }
+        }
         var pipes: [(AVAssetReaderAudioMixOutput, AVAssetWriterInput, Bool)] = []
         for stream in streams {
             let output = AVAssetReaderAudioMixOutput(audioTracks: stream.tracks, audioSettings: [
@@ -38,6 +45,10 @@ enum AudioRender {
         }
         guard writer.startWriting(), reader.startReading() else { throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
+        var processedFrames = 0
+        let totalFrames = duration * 48_000 * Double(streams.count)
+        var lastProgress = 0.0
+        var lastUpdate = ContinuousClock.now
         while !pipes.isEmpty {
             try Task.checkCancellation()
             guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
@@ -49,14 +60,24 @@ enum AudioRender {
                 if let sample = output.copyNextSampleBuffer() {
                     if mixed { try limit(sample) }
                     guard input.append(sample) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+                    processedFrames += sample.numSamples
                 } else {
                     input.markAsFinished()
                     pipes.remove(at: i)
                 }
             }
+            // Each output is 48 kHz PCM. Count frames across all writer inputs so a
+            // faster track cannot report completion while another is still draining.
+            let fraction = min(Double(processedFrames) / totalFrames, 0.999)
+            if fraction > lastProgress && (fraction - lastProgress >= 0.01 || lastUpdate.duration(to: .now) >= .milliseconds(200)) {
+                await progress(fraction)
+                lastProgress = fraction
+                lastUpdate = .now
+            }
             if !advanced { try await Task.sleep(for: .milliseconds(4)) }
         }
         guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
     }
