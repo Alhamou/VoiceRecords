@@ -13,6 +13,7 @@ public final class Ring: @unchecked Sendable {
     private let published = Atomic<Int>(0)
     private let consumed = Atomic<Int>(0)
     private let drops = Atomic<Int>(0)
+    public var pushedFrames: Int { published.load(ordering: .acquiring) }
     public var overflows: Int { drops.load(ordering: .relaxed) }
 
     public init(capacity: Int, channels: Int) {

@@ -24,9 +24,37 @@ final class Track {
         format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: source == .system ? 2 : 1)!
     }
 
-    func configure(_ id: AudioObjectID) throws {
+    private var started = DispatchTime.now()
+    private var lastSample = DispatchTime.now()
+    private var priorFrames = 0
+    private var checkedRate = false
+
+    func fps(at now: DispatchTime, event: (String) -> Void) -> Int {
+        guard let ring = capture.ring else { return 0 }
+        let frames = ring.pushedFrames
+        let seconds = Double(now.uptimeNanoseconds - lastSample.uptimeNanoseconds) / 1e9
+        let elapsed = Double(now.uptimeNanoseconds - started.uptimeNanoseconds) / 1e9
+        if !checkedRate && elapsed >= 10 {
+            let mean = Double(frames) / elapsed
+            let verdict = abs(mean - capture.rate) <= capture.rate * 0.02 ? "ok" : "MISMATCH"
+            event("rate-check \(source.rawValue) fps=\(Int(mean.rounded())) expected=\(capture.rate) \(verdict)")
+            checkedRate = true
+        }
+        defer { priorFrames = frames; lastSample = now }
+        return seconds > 0 ? Int((Double(frames - priorFrames) / seconds).rounded()) : 0
+    }
+
+    func configure(_ id: AudioObjectID, queue: DispatchQueue,
+                   rateChanged: @escaping @Sendable (AudioObjectID) -> Void, event: (String) -> Void) throws {
         device = id
-        try capture.start(source, physical: id)
+        try capture.start(source, physical: id, queue: queue, rateChanged: rateChanged, event: event)
+        started = .now()
+        lastSample = started
+        priorFrames = 0
+        checkedRate = false
+    }
+
+    private func configureConverter() throws {
         guard let ring = capture.ring,
               let native = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: capture.rate,
                                          channels: AVAudioChannelCount(ring.channels), interleaved: true),
@@ -42,7 +70,7 @@ final class Track {
     func stop(event: (String) -> Void) {
         capture.stop(report: event)
         do {
-            try drain()
+            try drain(event: event, stopping: true)
             if let converter { try convert(converter, buffer: nil) }
         } catch { event(error.localizedDescription) }
         priorOverflows = overflows
@@ -52,7 +80,14 @@ final class Track {
         device = 0
     }
 
-    func drain() throws {
+    func drain(event: (String) -> Void, stopping: Bool = false) throws {
+        capture.reportLayout { event("\(source.rawValue) " + $0) }
+        if converter == nil, let ring = capture.ring, ring.pushedFrames > 0 {
+            // Hold startup frames in the ring while the timestamp measurement settles.
+            let useFallback = stopping || DispatchTime.now() >= started + .seconds(2)
+            guard capture.resolveRate(useFallback: useFallback, event: event) else { return }
+            try configureConverter()
+        }
         guard let ring = capture.ring, let input, let converter else { return }
         let data = input.mutableAudioBufferList.pointee.mBuffers.mData!.assumingMemoryBound(to: Float.self)
         while true {

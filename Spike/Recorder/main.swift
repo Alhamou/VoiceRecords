@@ -89,17 +89,24 @@ final class Recorder: @unchecked Sendable {
         }
     }
 
-    private func rebuild(_ source: Source) {
+    private func rebuild(_ source: Source, force: Bool = false) {
         guard let track = tracks[source] else { return }
         do {
             let next = try property(hal, source.selector, AudioDeviceID(0))
-            if next != 0, next == track.device { return }
+            if !force, next != 0, next == track.device { return }
             let previous = track.name
             track.stop(event: event)
             track.name = next == 0 ? "unavailable" : try deviceString(next, kAudioObjectPropertyName)
             event("rebuild \(source.rawValue) from=\(previous) to=\(track.name)")
             guard next != 0, source != .mic || micAllowed else { return }
-            try track.configure(next)
+            try track.configure(next, queue: queue, rateChanged: { [self] aggregate in
+                do {
+                    if try tracks[.system]?.capture.changedRate(on: aggregate) == true {
+                        event("aggregate nominal sample rate changed")
+                        rebuild(.system, force: true)
+                    }
+                } catch { event(error.localizedDescription); rebuild(.system, force: true) }
+            }, event: event)
             retries[source] = nil
             event("running \(source.rawValue) device=\(track.name) rate=\(track.capture.rate)")
         } catch {
@@ -115,14 +122,14 @@ final class Recorder: @unchecked Sendable {
             rebuild(source)
         }
         for track in tracks.values {
-            do { try track.drain() } catch { event("\(track.source.rawValue) write failed: \(error.localizedDescription)") }
+            do { try track.drain(event: event) } catch { event("\(track.source.rawValue) write failed: \(error.localizedDescription)") }
         }
         let now = DispatchTime.now()
         guard now.uptimeNanoseconds - lastReport.uptimeNanoseconds >= 1_000_000_000,
               let system = tracks[.system], let mic = tracks[.mic] else { return }
         lastReport = now
         let sys = system.meter(), input = mic.meter()
-        line("output=\(system.name) input=\(mic.name) systemRMS=\(sys.db) micRMS=\(input.db) sysAllZero=\(sys.zero) overflows=\(system.overflows + mic.overflows)")
+        line("output=\(system.name) input=\(mic.name) systemRMS=\(sys.db) micRMS=\(input.db) sysFps=\(system.fps(at: now, event: event)) micFps=\(mic.fps(at: now, event: event)) sysAllZero=\(sys.zero) overflows=\(system.overflows + mic.overflows)")
     }
 }
 

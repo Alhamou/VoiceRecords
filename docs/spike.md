@@ -1,6 +1,6 @@
 # Phase 0 capture spike
 
-The host registers the embedded recorder through `SMAppService.agent(plistName:)`. The launch agent uses `BundleProgram`, `RunAtLoad`, and `KeepAlive`. The recorder requests microphone access and starts the tap. Prompt attribution and real audio from a launchd-started helper are the go/no-go checks. The login-item/watchdog fallback remains a decision for after those checks.
+The host registers the embedded recorder through `SMAppService.agent(plistName:)`. The launch agent uses `BundleProgram`, `RunAtLoad`, and `KeepAlive`. The recorder requests microphone access and starts the tap. In the installed-agent test, both prompts appeared under the host app, both tracks captured audio, the output switch rebuilt the tap with about a one-second gap, and the Music write succeeded. The spike retained the launch-agent design.
 
 ## TCC attribution
 
@@ -18,11 +18,25 @@ The recorder translates its PID with `kAudioHardwarePropertyTranslatePIDToProces
 | `kAudioAggregateDeviceSubDeviceListKey` | One dictionary with `kAudioSubDeviceUIDKey` set to the output UID |
 | `kAudioAggregateDeviceTapListKey` | One dictionary with `kAudioSubTapUIDKey` set to the tap UUID string and `kAudioSubTapDriftCompensationKey` set to true |
 
-Each source uses `kAudioDevicePropertyStreams` (input scope) and `kAudioStreamPropertyVirtualFormat`. The mic uses the first input stream. The system path uses the final stereo stream, since a duplex main sub-device can contribute physical inputs before the tap. Check source isolation on the USB headset by speaking with playback paused. The spike expects Float32 HAL virtual streams and logs setup failures.
+The aggregate contains one main device and one stereo tap. The recorder counts the main device’s input channels, checks that the aggregate adds exactly two, and selects the stream whose HAL starting channel begins that stereo pair. It locates the pair by summing channel widths in the actual IOProc buffer list. A pair can occupy one interleaved buffer or two mono planes. The mic starts at input channel one. Setup logs include the tap format, aggregate nominal rate, selected stream’s virtual and physical formats, input-stream and callback-buffer counts, first buffer index, and each callback buffer’s channel and byte counts.
 
 The `AudioDeviceCreateIOProcIDWithBlock` callbacks publish samples and input host time to ten-second SPSC rings. A serial writer drains every 100 ms, computes RMS, converts to 48 kHz and encodes AAC. Each track rolls at 960,000 frames and keeps 15 files including the open file. Default-device listeners on `kAudioHardwarePropertyDefaultOutputDevice` and `kAudioHardwarePropertyDefaultInputDevice` rebuild the affected capture path and drain its old ring. The current file stays open across a switch. A capture gap shortens recorded time.
 
 The recorder Info.plist explicitly includes `NSAudioCaptureUsageDescription`. During the build check, Xcode omitted this key when it was supplied only as an `INFOPLIST_KEY_*` build setting.
+
+## Sample rate and rollover
+
+The installed build logged a 48,000 Hz virtual system stream on Echo Dot, Mac mini Speakers and Addasound. Its 960,000-frame system files took about 21.7 seconds to fill while mic files took 20 seconds and ring overflows stayed at zero. That timing is consistent with about 44,100 incoming frames/s. The old recorder used the tap format only to check stereo and passed the virtual stream rate straight to the converter. Its logs cannot identify which other HAL properties agreed with the observed cadence.
+
+On each system start, the writer holds the first frames in the ring and compares the pushed frame count with elapsed callback host time over half a second. It uses the closest reported rate (tap, aggregate, virtual or physical) or 44,100/48,000 Hz if within 1% of the measurement. Otherwise it uses the aggregate nominal rate, including when capture stops before measurement or a measurement is unavailable after two seconds. A nominal-rate change rebuilds the aggregate, repeats the measurement and continues the open file. The writer resamples to 48 kHz before counting frames for rollover.
+
+Every levels sample includes `sysFps` and `micFps`, measured from frames actually published to each ring and elapsed monotonic time. After ten seconds per source and per rebuild, `EVENT rate-check system fps=… expected=… ok|MISMATCH` (and likewise for mic) compares sustained throughput with the converter input rate using a 2% tolerance.
+
+An offline writer check fed 20 seconds of stereo PCM at 44,100 and 48,000 Hz separately. For each input, `afinfo` reported one 48 kHz stereo AAC file with 960,000 valid frames. **Needs manual check:** on each output, leave playback running for at least 65 seconds. Check the format and buffer events, both rate checks, and successive system-file starts about 20 wall-clock seconds apart. Use closed files to check duration and pitch. On Addasound, pause playback and speak to check that the system buffer excludes headset mic input.
+
+## Crash behaviour
+
+The installed-agent test confirmed that launchd restarts the recorder within five seconds after `kill -9`. The open M4A can be unreadable (`AudioFileOpenURL failed`) because the writer could not finalize it. Phase 2 must recover interrupted sessions using finalized parts and handle the unfinished file.
 
 ## Run from the repository root
 
