@@ -27,6 +27,8 @@ public struct RecorderStatus: Codable, Sendable {
     public var ringBufferOverflowCount = 0
     public var lastError: String?
     public var freeDiskSpaceBytes: Int64?
+    public var userPaused = false
+    public var pausedUntil: Date?
 
     public init() {}
 }

@@ -1,28 +1,40 @@
 import Foundation
 
-struct Settings: Codable {
-    enum BluetoothMic: String, Codable { case duringCallsOnly, always, never }
-    enum TapClock: String, Codable { case builtInOutput, defaultOutput }
-    var bluetoothMic = BluetoothMic.duringCallsOnly
-    var tapClock = TapClock.builtInOutput
-    var preferredMicUID: String?
-    var micDeviceUID: String?
-    var recordSystem = true
-    var recordMic = true
-    var excludedBundleIDs: [String] = []
-    var systemThresholdDb = -55.0
-    var micThresholdDb = -45.0
-    var silenceTimeoutSec = 30.0
-    var maxSegmentMinutes = 10.0
-    var continuousMode = false
-    var storageRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/VoiceRecords").path
-    var retentionDays = 30
-    var maxStorageGB = 20.0
-    var systemBitrate = 96_000
-    var micBitrate = 64_000
+public struct Settings: Codable, Equatable, Sendable {
+    public enum BluetoothMic: String, Codable, Sendable, CaseIterable { case duringCallsOnly, always, never }
+    public enum TapClock: String, Codable, Sendable, CaseIterable { case builtInOutput, defaultOutput }
+    public var bluetoothMic = BluetoothMic.duringCallsOnly
+    public var tapClock = TapClock.builtInOutput
+    public var preferredMicUID: String?
+    public var micDeviceUID: String?
+    public var recordSystem = true
+    public var recordMic = true
+    public var excludedBundleIDs: [String] = []
+    public var systemThresholdDb = -55.0
+    public var micThresholdDb = -45.0
+    public var silenceTimeoutSec = 30.0
+    public var maxSegmentMinutes = 10.0
+    public var continuousMode = false
+    public var storageRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/VoiceRecords").path
+    public var retentionDays = 30
+    public var maxStorageGB = 20.0
+    public var systemBitrate = 96_000
+    public var micBitrate = 64_000
 
-    static func load(from url: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/VoiceRecords/settings.json")) throws -> Self {
+    public init() {}
+
+    public static let defaultURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/VoiceRecords/settings.json")
+
+    /// Written by the main app; the recorder picks it up on `reloadSettings` over XPC.
+    public func save(to url: URL = Settings.defaultURL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+
+    public static func load(from url: URL = Settings.defaultURL) throws -> Self {
         guard FileManager.default.fileExists(atPath: url.path) else { return Settings() }
         let overrides = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
         guard let overrides = overrides as? [String: Any],

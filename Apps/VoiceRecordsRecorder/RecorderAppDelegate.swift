@@ -11,7 +11,10 @@ final class RecorderAppDelegate: NSObject, NSApplicationDelegate {
     private var startup: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = StatusItemController()
+        statusItem = StatusItemController(actions: .init(
+            pause: { [engine] until in engine.pause(true, until: until) },
+            resume: { [engine] in engine.pause(false, until: nil) },
+            saveNow: { [engine] in engine.closeCurrentSession() }))
         listener.start()
         power = PowerMonitor { [engine] suspended, afterWake in
             engine.power(suspended: suspended, afterWake: afterWake)

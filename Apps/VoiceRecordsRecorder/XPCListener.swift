@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import OSLog
 import RecorderCore
@@ -39,7 +40,20 @@ private final class RecorderEndpoint: NSObject, RecorderXPCProtocol {
         engine.pause(paused, until: untilEpoch > 0 ? Date(timeIntervalSince1970: untilEpoch) : nil)
         reply(true)
     }
-    func reloadSettings(reply: @escaping (Bool) -> Void) { reply(false) }
-    func closeCurrentSession(reply: @escaping (Bool) -> Void) { reply(false) }
-    func requestMicPermission(reply: @escaping (Bool) -> Void) { reply(false) }
+    func reloadSettings(reply: @escaping (Bool) -> Void) {
+        do { try engine.reloadSettings(); reply(true) } catch {
+            Logger(subsystem: "de.hamou.VoiceRecords", category: "XPC").error("Reload settings failed: \(error.localizedDescription, privacy: .public)")
+            reply(false)
+        }
+    }
+    func closeCurrentSession(reply: @escaping (Bool) -> Void) {
+        engine.closeCurrentSession()
+        reply(true)
+    }
+    /// The prompt is shown for the recorder (attributed to VoiceRecords.app by TCC); the engine
+    /// starts the mic on its next device scan once access is granted.
+    func requestMicPermission(reply: @escaping (Bool) -> Void) {
+        nonisolated(unsafe) let reply = reply   // NSXPC reply blocks are safe to call from any thread
+        AVCaptureDevice.requestAccess(for: .audio) { reply($0) }
+    }
 }

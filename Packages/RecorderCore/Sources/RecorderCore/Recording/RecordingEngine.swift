@@ -43,6 +43,13 @@ public final class RecordingEngine: @unchecked Sendable {
         queue.async { [self] in
             do {
                 self.settings = try Settings.load()
+                self.recorder = SessionRecorder(settings: self.settings)
+                let saved = PauseState.load()
+                if saved.paused {
+                    self.userPaused = true
+                    self.resumeAt = saved.until
+                    _ = self.recorder.pause(until: saved.until)
+                }
                 try self.store.recover()
                 self.status.tapClock = self.settings.tapClock.rawValue
                 self.maintenance()
@@ -89,9 +96,48 @@ public final class RecordingEngine: @unchecked Sendable {
     public func pause(_ paused: Bool, until: Date?) {
         queue.sync {
             userPaused = paused
-            resumeAt = until
+            resumeAt = paused ? until : nil
             if paused { halt(); _ = recorder.pause(until: until) }
             else { recorder.resume(); resetClock() }
+            persistPause()
+            publish()
+        }
+    }
+
+    private func persistPause() {
+        do { try PauseState(paused: userPaused, until: resumeAt).save() } catch { report(error) }
+    }
+
+    /// Re-reads settings.json (written by the main app). Any open session is closed first so a
+    /// session never mixes two configurations; capture restarts on the next tick.
+    public func reloadSettings() throws {
+        try queue.sync {
+            let next = try Settings.load()
+            guard next != settings else { return }
+            halt()
+            settings = next
+            recorder = SessionRecorder(settings: next)
+            if userPaused { _ = recorder.pause(until: resumeAt) }
+            status.tapClock = next.tapClock.rawValue
+            captureIssues.removeAll()
+            if !stopped { resetClock() }
+            maintenance()
+            publish()
+        }
+    }
+
+    /// Finalizes the current session now (menu "Save current recording now"). Recording continues
+    /// and a new session opens as soon as sound is detected again.
+    public func closeCurrentSession() {
+        queue.sync {
+            guard files != nil, !stopped else { return }
+            do {
+                try system.drain()
+                try mic.drain()
+                try processBlocks(through: now - 4800, partial: true)
+                try handle(recorder.finish())
+            } catch { fail(error) }
+            publish()
         }
     }
 
@@ -154,6 +200,7 @@ public final class RecordingEngine: @unchecked Sendable {
             userPaused = false
             self.resumeAt = nil
             recorder.resume()
+            persistPause()
             resetClock()
         }
         guard running, frame >= wakeAt else { publish(); return }
@@ -293,6 +340,8 @@ public final class RecordingEngine: @unchecked Sendable {
         status.outputDeviceName = output?.name
         status.audibleBundleIDs = (processes?.audible.map(\.bundleID) ?? []).sorted()
         status.ringBufferOverflowCount = system.drops + mic.drops
+        status.userPaused = userPaused
+        status.pausedUntil = userPaused ? resumeAt : nil
         status.warning = nil
         if lowDisk { status.warning = "Less than 2 GB free" }
         else if running {
