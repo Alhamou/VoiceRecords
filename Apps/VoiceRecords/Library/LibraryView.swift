@@ -41,7 +41,34 @@ struct LibraryView: View {
         }
         .searchable(text: $model.search, placement: .toolbar, prompt: "Apps, devices, dates")
         .toolbar {
-            ToolbarItem(placement: .principal) { RecorderStatusBadge(model: model) }
+            ToolbarItemGroup(placement: .principal) {
+                RecorderStatusBadge(model: model)
+                Button {
+                    Task { await model.setRecording(!model.isRecordingOn) }
+                } label: {
+                    Label(model.isRecordingOn ? "Stop Recording" : "Start Recording",
+                          systemImage: model.isRecordingOn ? "stop.circle.fill" : "record.circle")
+                        .labelStyle(.titleAndIcon)
+                }
+                .tint(model.isRecordingOn ? .red : .accentColor)
+                .help(model.isRecordingOn ? "Stop recording until you start it again" : "Start recording")
+                Menu {
+                    Picker("Microphone", selection: Binding(
+                        get: { model.settings.micDeviceUID },
+                        set: { uid in Task { await model.setMic(uid) } })) {
+                        Text("Automatic").tag(String?.none)
+                        ForEach(model.inputs) { device in
+                            Text(device.name).tag(String?.some(device.uid))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(model.recorder?.micDeviceName ?? "Microphone", systemImage: "mic")
+                        .labelStyle(.titleAndIcon)
+                }
+                .onAppear { model.refreshInputs() }
+                .help("Which microphone to record")
+            }
         }
         .frame(minWidth: 1060, minHeight: 560)
         .task {
@@ -49,6 +76,7 @@ struct LibraryView: View {
             while !Task.isCancelled {
                 await model.reload()
                 await model.refreshRecorder()
+                model.refreshInputs()
                 try? await Task.sleep(for: .seconds(3))
             }
         }

@@ -11,6 +11,8 @@ struct InputDevice: Equatable {
 enum MicCapture {
     static func select(devices: [InputDevice], defaultID: UInt32, calls: [UInt32], settings: Settings) -> InputDevice? {
         let physical = devices.filter { $0.transport != .virtual }
+        // A mic the user picked by hand always wins, Bluetooth included.
+        if let chosen = settings.micDeviceUID, let device = physical.first(where: { $0.uid == chosen }) { return device }
         let live = !calls.isEmpty
         let eligible = physical.filter {
             $0.transport != .bluetooth || settings.bluetoothMic == .always ||

@@ -92,6 +92,36 @@ final class LibraryModel {
         }
     }
 
+    // MARK: recording controls
+
+    private(set) var inputs: [AudioDeviceInfo] = AudioDevices.inputs()
+    var isRecordingOn: Bool { Agent.status == "enabled" && recorder?.userPaused == false }
+
+    func setRecording(_ on: Bool) async {
+        do {
+            if on {
+                if Agent.status != "enabled" { try Agent.service.register() }
+                try await RecorderClient.setPaused(false, until: nil)
+            } else {
+                try await RecorderClient.setPaused(true, until: nil)
+            }
+        } catch { recorderError = error.localizedDescription }
+        await refreshRecorder()
+    }
+
+    func setMic(_ uid: String?) async {
+        var next = (try? RecorderCore.Settings.load()) ?? RecorderCore.Settings()
+        next.micDeviceUID = uid
+        do {
+            try next.save()
+            settings = next
+            try await RecorderClient.reloadSettings()
+        } catch { recorderError = error.localizedDescription }
+        await refreshRecorder()
+    }
+
+    func refreshInputs() { inputs = AudioDevices.inputs().filter { !$0.isVirtual } }
+
     // MARK: actions
 
     func toggleStar(_ item: SessionItem) {
