@@ -13,7 +13,13 @@ enum SessionCompression {
         defer { try? fm.removeItem(at: temp) }
         let composition = AVMutableComposition()
         var tracks: [AVMutableCompositionTrack] = []
-        for _ in 0..<2 {
+        let ordered: [SessionMeta.Source] = [.system, .mic]
+        let captured = ordered.filter { source in
+            meta.parts.contains { (source == .system ? $0.system : $0.mic).captured != false }
+        }
+        // Preserve the recorded timeline even if neither device was available.
+        let sources = captured.isEmpty ? ordered : captured
+        for _ in sources {
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw CocoaError(.fileWriteUnknown) }
             tracks.append(track)
@@ -25,7 +31,8 @@ enum SessionCompression {
                 throw CocoaError(.fileReadCorruptFile)
             }
             let length = CMTime(seconds: part.duration, preferredTimescale: 48_000)
-            for (track, file) in zip(tracks, [part.system.file, part.mic.file]) {
+            for (track, role) in zip(tracks, sources) {
+                let file = role == .system ? part.system.file : part.mic.file
                 let asset = AVURLAsset(url: folder.appendingPathComponent(file))
                 guard let source = try await asset.loadTracks(withMediaType: .audio).first else { throw CocoaError(.fileReadCorruptFile) }
                 let range = try await source.load(.timeRange)
@@ -34,45 +41,28 @@ enum SessionCompression {
             }
             cursor = cursor + length
         }
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = tracks.map {
-            let p = AVMutableAudioMixInputParameters(track: $0)
-            p.setVolume(0.5, at: .zero)
-            return p
+        let streams = zip(tracks, sources).map { track, source in
+            AudioRender.Stream(tracks: [track], channels: source == .system ? quality.channels : 1,
+                               bitrate: quality.bitrate(for: source))
         }
-        let reader = try AVAssetReader(asset: composition)
-        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000,
-            AVNumberOfChannelsKey: quality.channels, AVLinearPCMIsFloatKey: false, AVLinearPCMBitDepthKey: 16])
-        output.audioMix = mix
-        let writer = try AVAssetWriter(url: temp, fileType: .m4a)
-        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000,
-            AVNumberOfChannelsKey: quality.channels, AVEncoderBitRateKey: quality.bitrate])
-        guard reader.canAdd(output), writer.canAdd(input) else { throw CocoaError(.fileWriteUnknown) }
-        reader.add(output)
-        writer.add(input)
-        guard writer.startWriting(), reader.startReading() else { throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown) }
-        writer.startSession(atSourceTime: .zero)
-        while reader.status == .reading {
-            guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-            if !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(4)); continue }
-            guard let buffer = output.copyNextSampleBuffer() else { break }
-            guard input.append(buffer) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        try await AudioRender.render(asset: composition, streams: streams, to: temp)
+        let result = AVURLAsset(url: temp)
+        let encoded = try await result.loadTracks(withMediaType: .audio)
+        guard encoded.count == streams.count else { throw CocoaError(.fileReadCorruptFile) }
+        for (track, stream) in zip(encoded, streams) {
+            let range = try await track.load(.timeRange)
+            let formats = try await track.load(.formatDescriptions)
+            guard let format = formats.first?.audioStreamBasicDescription,
+                  format.mFormatID == kAudioFormatMPEG4AAC, format.mSampleRate == 48_000,
+                  format.mChannelsPerFrame == stream.channels, try await track.load(.isEnabled),
+                  abs(range.duration.seconds - cursor.seconds) <= 0.5 else { throw CocoaError(.fileReadCorruptFile) }
+            let probe = try AVAssetReader(asset: result)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+            probe.add(output)
+            guard probe.startReading(), let sample = output.copyNextSampleBuffer(), sample.numSamples > 0
+            else { throw probe.error ?? CocoaError(.fileReadCorruptFile) }
+            probe.cancelReading()
         }
-        guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadCorruptFile) }
-        input.markAsFinished()
-        await writer.finishWriting()
-        guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-        let result = try AVAudioFile(forReading: temp)
-        let format = result.fileFormat
-        guard format.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC,
-              format.sampleRate == 48_000, format.channelCount == quality.channels,
-              abs(Double(result.length) / format.sampleRate - cursor.seconds) <= 0.5,
-              result.length > 0, let probe = AVAudioPCMBuffer(pcmFormat: result.processingFormat, frameCapacity: 1024)
-        else { throw CocoaError(.fileReadCorruptFile) }
-        try result.read(into: probe)
-        guard probe.frameLength > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let final = folder.appendingPathComponent("recording.m4a")
         if fm.fileExists(atPath: final.path) { _ = try fm.replaceItemAt(final, withItemAt: temp) }
         else { try fm.moveItem(at: temp, to: final) }
@@ -81,6 +71,8 @@ enum SessionCompression {
         pending.state = pending.interrupted == true ? .interrupted : .complete
         try store.update(in: folder) {
             $0.finalFile = pending.finalFile
+            $0.finalQuality = quality
+            $0.finalTracks = sources
             $0.finalBytes = pending.finalBytes
             $0.state = pending.state
         }

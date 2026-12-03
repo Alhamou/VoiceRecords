@@ -321,7 +321,7 @@ public final class RecordingEngine: @unchecked Sendable {
             device.map { .init(deviceName: $0.name, deviceUID: $0.uid, sampleRate: rate) }
         }
         let context = Context(mic: info(mic.device, rate: mic.capture.rate),
-                              output: info(output, rate: system.capture.rate), apps: activity.audible)
+                              output: info(system.device == nil ? nil : output ?? system.device, rate: system.capture.rate), apps: activity.audible)
         if history.last?.context != context { history.append((now, context)) }
     }
 

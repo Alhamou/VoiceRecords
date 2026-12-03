@@ -3,8 +3,12 @@ import Foundation
 public struct Settings: Codable, Equatable, Sendable {
     public enum Quality: String, Codable, Sendable, CaseIterable {
         case small, balanced, high
-        public var bitrate: Int {
-            switch self { case .small: 48_000; case .balanced: 64_000; case .high: 128_000 }
+        func bitrate(for source: SessionMeta.Source) -> Int {
+            switch self {
+            case .small: 32_000
+            case .balanced: 48_000
+            case .high: source == .system ? 96_000 : 64_000
+            }
         }
         public var channels: Int { self == .high ? 2 : 1 }
     }

@@ -110,9 +110,9 @@ private struct GeneralTab: View {
                  : "Nothing is recorded while this is off.")
                 .font(.caption).foregroundStyle(.secondary)
             Picker("Quality", selection: $model.settings.quality) {
-                Text("Small (mono 48 kbps)").tag(RecorderCore.Settings.Quality.small)
-                Text("Balanced (mono 64 kbps)").tag(RecorderCore.Settings.Quality.balanced)
-                Text("High (stereo 128 kbps)").tag(RecorderCore.Settings.Quality.high)
+                Text("Small (32 kbps per track)").tag(RecorderCore.Settings.Quality.small)
+                Text("Balanced (48 kbps per track)").tag(RecorderCore.Settings.Quality.balanced)
+                Text("High (96 kbps stereo system, 64 kbps mono mic)").tag(RecorderCore.Settings.Quality.high)
             }
             Text("macOS has no MP3 encoder. AAC .m4a uses less space at comparable clarity and plays on most devices.")
                 .font(.caption).foregroundStyle(.secondary)

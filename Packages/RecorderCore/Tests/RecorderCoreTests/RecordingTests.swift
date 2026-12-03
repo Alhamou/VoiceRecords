@@ -1,4 +1,4 @@
-import AVFAudio
+import AVFoundation
 import Foundation
 import Testing
 @testable import RecorderCore
@@ -181,10 +181,10 @@ private func temp() throws -> URL {
     let files = try SessionFiles(store: store, settings: Settings(), date: date)
     var seed: UInt32 = 42
     for second in 0..<10 {
-        let mic = (0..<48_000).map { Float(sin(2 * Double.pi * 440 * Double($0) / 48_000)) * 0.25 }
+        let mic = (0..<48_000).map { Float(sin(2 * Double.pi * 440 * Double($0) / 48_000)) * (second == 2 ? 0 : 0.25) }
         let system = (0..<96_000).map { _ -> Float in
             seed = seed &* 1664525 &+ 1013904223
-            return (Float(seed) / Float(UInt32.max) - 0.5) * 0.1
+            return (Float(seed) / Float(UInt32.max) - 0.5) * (second == 7 ? 0 : 0.1)
         }
         try files.write(AudioBlock(start: second * 48_000, system: system, mic: mic),
                         at: date.addingTimeInterval(Double(second)), output: nil, input: nil, changes: [], apps: [])
@@ -193,14 +193,35 @@ private func temp() throws -> URL {
     try files.close()
     try await SessionCompression.finish(folder: files.folder, meta: files.meta, quality: quality)
     let meta = try #require(store.browse().first?.meta)
-    let final = try AVAudioFile(forReading: files.folder.appendingPathComponent("recording.m4a"))
-    #expect(final.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC)
-    #expect(final.fileFormat.channelCount == quality.channels && final.fileFormat.sampleRate == 48_000)
-    #expect(abs(Double(final.length) / 48_000 - 10) <= 0.5)
+    let file = files.folder.appendingPathComponent("recording.m4a")
+    #expect(meta.finalTracks == [.system, .mic])
+    let tracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .audio)
+    #expect(tracks.count == 2)
+    for (index, track) in tracks.enumerated() {
+        #expect(try await track.load(.isEnabled))
+        try await checkTrack(track, channels: index == 0 ? quality.channels : 1, duration: 10)
+    }
     let bytes = try #require(meta.finalBytes)
-    if quality == .balanced { #expect(bytes > 0 && bytes < 120_000) }
+    if quality == .balanced { #expect(bytes > 0 && bytes < 140_000) }
     #expect(meta.state == .complete)
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.folder.path).sorted() == ["meta.json", "recording.m4a"])
+    for selection in SessionExport.Selection.allCases {
+        let destination = root.appendingPathComponent("export.m4a")
+        try await SessionExport.write(file: file, meta: meta, selection: selection, to: destination)
+        let exported = try await AVURLAsset(url: destination).loadTracks(withMediaType: .audio)
+        #expect(exported.count == 1)
+        try await checkTrack(try #require(exported.first), channels: quality.channels, duration: 10)
+        // At 2 s only the system sounds. At 7 s only the microphone sounds.
+        let audio = try AVAudioFile(forReading: destination)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 4096))
+        for second in [2, 7] {
+            audio.framePosition = AVAudioFramePosition(second * 48_000 + 4096)
+            try audio.read(into: buffer)
+            let samples = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+            let audible = samples.contains { abs($0) > 0.003 }
+            #expect(audible == (selection == .both || selection == (second == 2 ? .system : .mic)))
+        }
+    }
     let peaks = try await Waveform.peaks(for: files.folder.appendingPathComponent("recording.m4a"))
     #expect(peaks.count == 600 && peaks.allSatisfy { $0 > 0 })
     #expect(try await Waveform.peaks(for: files.folder.appendingPathComponent("recording.m4a")) == peaks)
@@ -236,4 +257,42 @@ private func temp() throws -> URL {
     try data.write(to: mic)
     try await SessionCompression.finish(folder: files.folder, meta: pending, quality: .balanced)
     #expect(store.browse().first?.meta.state == .interrupted)
+}
+
+private func checkTrack(_ track: AVAssetTrack, channels: Int, duration: Double) async throws {
+    let formats = try await track.load(.formatDescriptions)
+    let format = try #require(formats.first?.audioStreamBasicDescription)
+    #expect(format.mFormatID == kAudioFormatMPEG4AAC)
+    #expect(format.mChannelsPerFrame == channels && format.mSampleRate == 48_000)
+    let range = try await track.load(.timeRange)
+    #expect(abs(range.duration.seconds - duration) <= 0.5)
+}
+
+@Test(arguments: [SessionMeta.Source.mic, .system]) func oneActiveSource(source: SessionMeta.Source) async throws {
+    let root = try temp()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = RecordingStore(root: root)
+    let files = try SessionFiles(store: store, settings: Settings(), date: Date())
+    let device = SessionMeta.Device(deviceName: "Test", deviceUID: "test", sampleRate: 48_000)
+    let silence = [Float](repeating: 0, count: 48_000)
+    try files.write(.init(start: 0, system: silence + silence, mic: silence), at: Date(),
+                    output: source == .system ? device : nil, input: source == .mic ? device : nil,
+                    changes: [], apps: [])
+    try files.close()
+    try await SessionCompression.finish(folder: files.folder, meta: files.meta, quality: .balanced)
+    var meta = try #require(store.browse().first?.meta)
+    #expect(meta.finalTracks == [source])
+    let file = files.folder.appendingPathComponent("recording.m4a")
+    let tracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .audio)
+    #expect(tracks.count == 1)
+    let destination = root.appendingPathComponent("export.m4a")
+    try await SessionExport.write(file: file, meta: meta, selection: source == .mic ? .mic : .system, to: destination)
+    await #expect(throws: (any Error).self) {
+        try await SessionExport.write(file: file, meta: meta, selection: source == .mic ? .system : .mic, to: destination)
+    }
+    // A v1 manifest has no source mapping and exports its original mixed file byte for byte.
+    meta.finalTracks = nil
+    meta.finalQuality = nil
+    try await SessionExport.write(file: file, meta: meta, selection: .both, to: destination)
+    #expect(try Data(contentsOf: file) == Data(contentsOf: destination))
 }

@@ -1,6 +1,7 @@
 import Foundation
 
 public struct SessionMeta: Codable, Equatable, Sendable {
+    public enum Source: String, Codable, Sendable { case system, mic }
     public enum State: String, Codable, Sendable { case recording, complete, interrupted, needsCompression }
     public struct Device: Codable, Equatable, Sendable {
         public var deviceName: String
@@ -17,6 +18,7 @@ public struct SessionMeta: Codable, Equatable, Sendable {
         public var deviceUID: String?
         public var sampleRate = 48_000
         public var channels: Int
+        var captured: Bool?
         public var peakDb: Double?
     }
     public struct Part: Codable, Equatable, Sendable {
@@ -31,6 +33,8 @@ public struct SessionMeta: Codable, Equatable, Sendable {
         public var name: String
     }
     public var finalFile: String?
+    public var finalTracks: [Source]?
+    public var finalQuality: Settings.Quality?
     public var finalBytes: Int64?
     var interrupted: Bool?
     public var title: String?

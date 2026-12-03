@@ -24,7 +24,7 @@ struct SessionDetailView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     transport
-                    if item.meta.finalFile == nil { tracks }
+                    if item.meta.finalFile == nil || item.meta.finalTracks?.count == 2 { tracks }
                 }
                 DisclosureGroup("Recording information", isExpanded: $expanded) { info }
             }
@@ -66,7 +66,15 @@ struct SessionDetailView: View {
             .disabled(item.isLive)
             Button { model.showInFinder(item) } label: { Image(systemName: "folder") }
                 .accessibilityLabel("Show in Finder").help("Show in Finder")
-            Button { export() } label: { Image(systemName: "square.and.arrow.up") }
+            Menu {
+                if let roles = item.meta.finalTracks {
+                    Button("Export Both (mixed)…") { export(.both) }.disabled(roles.count != 2)
+                    Button("Export System Audio Only…") { export(.system) }.disabled(!roles.contains(.system))
+                    Button("Export Microphone Only…") { export(.mic) }.disabled(!roles.contains(.mic))
+                } else {
+                    Button("Export…") { export(.both) }
+                }
+            } label: { Image(systemName: "square.and.arrow.up") }
                 .accessibilityLabel("Export recording").help("Export…")
                 .disabled(item.meta.finalFile == nil || exporting)
             Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
@@ -160,7 +168,7 @@ struct SessionDetailView: View {
             .layoutPriority(1)
             Spacer(minLength: 8)
             Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary).imageScale(.small)
-            Slider(value: volume, in: 0...1).frame(minWidth: 70, maxWidth: 120).disabled(muted.wrappedValue)
+            Slider(value: volume, in: 0...1).accessibilityLabel("\(title) volume").frame(minWidth: 70, maxWidth: 120).disabled(muted.wrappedValue)
         }
     }
 
@@ -194,18 +202,25 @@ struct SessionDetailView: View {
         }
     }
 
-    private func export() {
+    private func export(_ selection: SessionExport.Selection) {
+        guard let name = item.meta.finalFile else { return }
+        let file = item.folder.appendingPathComponent(name)
+        let suffix = switch selection {
+        case .both: ""
+        case .system: " (System)"
+        case .mic: " (Mic)"
+        }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Audio]
         panel.nameFieldStringValue = "VoiceRecords " + item.start.formatted(.iso8601.year().month().day().dateSeparator(.dash)) +
-            " " + item.start.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) + ".m4a"
+            " " + item.start.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) + suffix + ".m4a"
         panel.nameFieldStringValue = panel.nameFieldStringValue.replacingOccurrences(of: ":", with: "-")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         exporting = true
         exportMessage = nil
         Task {
             do {
-                try await player.exportMixed(to: url)
+                try await SessionExport.write(file: file, meta: item.meta, selection: selection, to: url)
                 exportMessage = "Exported to \(url.lastPathComponent)"
             } catch {
                 exportMessage = "Export failed: \(error.localizedDescription)"

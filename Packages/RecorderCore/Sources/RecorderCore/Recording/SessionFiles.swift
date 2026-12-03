@@ -52,6 +52,8 @@ final class SessionFiles {
         try system!.write(block.system)
         try mic!.write(block.mic)
         let systemPeak = LevelMeter(block.system).peak, micPeak = LevelMeter(block.mic).peak
+        part!.system.captured = part!.system.captured == true || output != nil || systemPeak.isFinite
+        part!.mic.captured = part!.mic.captured == true || input != nil || micPeak.isFinite
         if systemPeak.isFinite { part!.system.peakDb = max(part!.system.peakDb ?? -.infinity, systemPeak) }
         if micPeak.isFinite { part!.mic.peakDb = max(part!.mic.peakDb ?? -.infinity, micPeak) }
         frames += block.frames

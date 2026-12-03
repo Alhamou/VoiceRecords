@@ -7,6 +7,8 @@ packages:
     path: Packages/RecorderCore
 settings:
   base:
+    # Neither app declares App Intents.
+    LM_SKIP_METADATA_EXTRACTION: YES
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     DEVELOPMENT_TEAM: 9YQSNGHYX6

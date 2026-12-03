@@ -1,14 +1,14 @@
 # VoiceRecords
 
-Press **Start Recording** in the Now panel or waveform menu to record your Mac’s output and selected microphone. Pause releases both devices. Resume continues the same recording, and Stop saves a single mixed AAC file. Closing the library leaves an active recording running. Everything stays on your Mac.
+Press **Start Recording** in the Now panel or waveform menu to record your Mac’s output and selected microphone. Pause releases both devices. Resume continues the same recording, and Stop saves system audio and microphone audio as separate AAC tracks in `recording.m4a`. Closing the library leaves an active recording running. Everything stays on your Mac.
 
 The agent starts idle at login. It can resume an open recording after a same-boot agent restart. After a reboot it finalizes the interrupted recording and waits for Start. The macOS privacy indicators appear while their respective sources are in use.
 
 ## Library and storage
 
-Select a recording to play it, drag across its waveform, edit its title, or export a copy. Star recordings to protect them from automatic retention. The default library is in `~/Music/VoiceRecords`. Settings controls the folder, retention, excluded apps, microphone selection, and final quality. Balanced records mono at 48 kHz and 64 kbps (about 29 MB per hour). Small uses 48 kbps mono and High uses 128 kbps stereo.
+Select a recording to play it, drag across its waveform, edit its title, or adjust each track’s volume and on/off switch. The export menu saves both sources mixed together or either source alone. Older mixed recordings still play and export. Star recordings to protect them from automatic retention. The default library is in `~/Music/VoiceRecords`. Settings controls the folder, retention, excluded apps, microphone selection, and final quality. All tracks use 48 kHz. Balanced uses 48 kbps per mono track (about 43 MB per hour for both). Small uses 32 kbps per mono track. High uses 96 kbps stereo for system audio and 64 kbps mono for the microphone. Exports use one 64 kbps mono AAC track, or 128 kbps stereo for High recordings.
 
-While recording, the agent saves separate mic and system parts. It keeps recoverable raw files until it verifies the final mix. If compression fails, the player can use the raw parts and the agent retries on its next launch.
+While recording, the agent saves separate mic and system parts. It keeps recoverable raw files until it verifies each final track. If compression fails, the player can use the raw parts and the agent retries on its next launch.
 
 ## Build and test
 

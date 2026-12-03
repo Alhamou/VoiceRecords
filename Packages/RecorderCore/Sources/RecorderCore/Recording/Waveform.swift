@@ -7,13 +7,14 @@ public enum Waveform {
            peaks.count == 600 { return peaks }
         let asset = AVURLAsset(url: file)
         let duration = try await asset.load(.duration).seconds
-        guard duration > 0, let track = try await asset.loadTracks(withMediaType: .audio).first else {
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard duration > 0, !tracks.isEmpty else {
             throw CocoaError(.fileReadCorruptFile)
         }
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMIsFloatKey: true, AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsNonInterleaved: false])
+            AVLinearPCMIsNonInterleaved: false, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1])
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
         var peaks = [Float](repeating: 0, count: 600)

@@ -203,9 +203,9 @@ The agent stores its state, session ID, folder, pause timing and boot UUID in Ap
 
 ### 4.5 Encoding and storage
 
-Each session lives under ~/Music/VoiceRecords/yyyy/MM/dd by default. During recording it contains meta.json and 48 kHz mic and stereo system AAC parts. Stop queues an AVAssetReader audio mix and AVAssetWriter AAC-LC encode. Equal half-gain per source reserves headroom. Small uses mono 48 kbps, Balanced mono 64 kbps and High stereo 128 kbps. Verification checks format, duration and readability before publishing recording.m4a and deleting indexed raw parts. Failed jobs keep the source and retry on launch.
+Each session lives under ~/Music/VoiceRecords/yyyy/MM/dd by default. During recording it contains meta.json and 48 kHz mic and stereo system AAC parts. Stop writes enabled AAC-LC tracks to recording.m4a in system, microphone order and omits a source that was off throughout. Small and Balanced encode each source in mono at 32 and 48 kbps respectively. High encodes stereo system audio at 96 kbps and mono microphone audio at 64 kbps. Verification checks format, duration and readability on each track before publishing the file and deleting indexed raw parts. Failed jobs keep the source and retry on launch.
 
-The manifest retains title, time, part durations, device history, audible apps, star, final file and byte count. The player caches 600 peaks in waveform.json. Retention and the library use the configured root.
+The manifest retains title, time, part durations, device history, audible apps, star, final file, byte count, final quality and ordered finalTracks roles. The player caches 600 peaks from the combined audio in waveform.json. Retention and the library use the configured root.
 
 ### 4.7 Retention (`RetentionManager`)
 
@@ -226,7 +226,7 @@ The agent exposes status, start, pause, resume, stop, rename, reloadSettings and
 
 ## 5. Interface
 
-Now opens by default. During capture it shows a recorded timer, separate paused time, device names, live meters and manual controls. The menu item stays available when the library closes. The searchable sidebar groups recordings by day. The player supports waveform seeking, speed, ±15 seconds, title editing, export, Finder, starring and confirmed deletion. Onboarding sets up the agent and explains manual start.
+Now opens by default. During capture it shows a recorded timer, separate paused time, device names, live meters and manual controls. The menu item stays available when the library closes. The searchable sidebar groups recordings by day. The player supports waveform seeking, speed, ±15 seconds, title editing, export, Finder, starring and confirmed deletion. Two-track playback has independent on/off and volume controls. Export renders both tracks at −3 dB each with soft limiting, or either source alone, into a single 48 kHz AAC track. Small and Balanced export at 64 kbps mono and High at 128 kbps stereo. Older mixed recordings retain direct copy export. Onboarding sets up the agent and explains manual start.
 
 ## 6. Delivery phases
 

@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import RecorderCore
 
-/// Plays a finished mix or constructs an aligned timeline from raw parts.
+/// Plays a finished recording or constructs an aligned timeline from raw parts.
 @MainActor @Observable
 final class SessionPlayer {
     private(set) var duration: Double = 0
@@ -19,8 +19,8 @@ final class SessionPlayer {
     var speed: Float = 1 { didSet { if isPlaying { player.rate = speed } } }
 
     @ObservationIgnored private let player = AVPlayer()
-    @ObservationIgnored private var systemTrack: AVMutableCompositionTrack?
-    @ObservationIgnored private var micTrack: AVMutableCompositionTrack?
+    @ObservationIgnored private var systemTrack: AVAssetTrack?
+    @ObservationIgnored private var micTrack: AVAssetTrack?
     @ObservationIgnored nonisolated(unsafe) private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
 
@@ -50,7 +50,17 @@ final class SessionPlayer {
             if let final {
                 let asset = AVURLAsset(url: final)
                 let time = try await asset.load(.duration)
+                let tracks = try await asset.loadTracks(withMediaType: .audio)
                 guard !Task.isCancelled, sessionID == item.id else { return }
+                if let roles = item.meta.finalTracks, roles.count == 2 {
+                    guard roles.count == tracks.count else { throw CocoaError(.fileReadCorruptFile) }
+                    for (role, track) in zip(roles, tracks) {
+                        switch role {
+                        case .system: systemTrack = track
+                        case .mic: micTrack = track
+                        }
+                    }
+                }
                 duration = time.seconds
                 playerItem = AVPlayerItem(asset: asset)
             } else {
@@ -117,26 +127,13 @@ final class SessionPlayer {
             p.setVolume(micMuted ? 0 : micVolume, at: .zero)
             params.append(p)
         }
+        guard !params.isEmpty else { return nil }
         let mix = AVMutableAudioMix()
         mix.inputParameters = params
         return mix
     }
 
     private func applyMix() { player.currentItem?.audioMix = currentMix() }
-
-    /// Copies the verified file through a temporary sibling for atomic replacement.
-    func exportMixed(to url: URL) async throws {
-        guard let finalFile else { throw CocoaError(.fileNoSuchFile) }
-        try await Task.detached {
-            let fm = FileManager.default
-            guard finalFile.standardizedFileURL != url.standardizedFileURL else { return }
-            let tmp = url.deletingLastPathComponent().appendingPathComponent(".export-\(UUID()).m4a")
-            defer { try? fm.removeItem(at: tmp) }
-            try fm.copyItem(at: finalFile, to: tmp)
-            if fm.fileExists(atPath: url.path) { _ = try fm.replaceItemAt(url, withItemAt: tmp) }
-            else { try fm.moveItem(at: tmp, to: url) }
-        }.value
-    }
 
     // MARK: building
 
