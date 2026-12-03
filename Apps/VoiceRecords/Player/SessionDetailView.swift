@@ -58,15 +58,16 @@ struct SessionDetailView: View {
             Button { model.toggleStar(item) } label: {
                 Image(systemName: item.meta.starred ? "star.fill" : "star")
             }
+            .accessibilityLabel(item.meta.starred ? "Unstar recording" : "Star recording")
             .help("Starred recordings are never deleted automatically")
             .disabled(item.isLive)
             Button { model.showInFinder(item) } label: { Image(systemName: "folder") }
-                .help("Show in Finder")
+                .accessibilityLabel("Show in Finder").help("Show in Finder")
             Button { export() } label: { Image(systemName: "square.and.arrow.up") }
-                .help("Export mixed .m4a")
+                .accessibilityLabel("Export recording").help("Export…")
                 .disabled(item.meta.finalFile == nil || exporting)
             Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
-                .help("Move to Trash")
+                .accessibilityLabel("Delete recording").help("Move to Trash")
                 .disabled(item.isLive)
         }
         .buttonStyle(.borderless)
@@ -116,6 +117,7 @@ struct SessionDetailView: View {
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 34))
                 }
+                .accessibilityLabel(player.isPlaying ? "Pause playback" : "Play recording")
                 .keyboardShortcut(.space, modifiers: [])
                 Button { player.skip(15) } label: { Image(systemName: "goforward.15") }
                 Picker("Speed", selection: $player.speed) {

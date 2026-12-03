@@ -3,9 +3,7 @@ import Foundation
 import Observation
 import RecorderCore
 
-/// Plays a session's system + mic tracks together. Both files of a part start at the same host
-/// time (the recorder aligns them), so one composition with two audio tracks keeps them in sync
-/// across all parts. The same composition + mix is used for "Export mixed".
+/// Plays a finished mix or constructs an aligned timeline from raw parts.
 @MainActor @Observable
 final class SessionPlayer {
     private(set) var duration: Double = 0
@@ -21,7 +19,6 @@ final class SessionPlayer {
     var speed: Float = 1 { didSet { if isPlaying { player.rate = speed } } }
 
     @ObservationIgnored private let player = AVPlayer()
-    @ObservationIgnored private var composition: AVMutableComposition?
     @ObservationIgnored private var systemTrack: AVMutableCompositionTrack?
     @ObservationIgnored private var micTrack: AVMutableCompositionTrack?
     @ObservationIgnored nonisolated(unsafe) private var timeObserver: Any?
@@ -57,13 +54,12 @@ final class SessionPlayer {
                 duration = time.seconds
                 playerItem = AVPlayerItem(asset: asset)
             } else {
-            let built = try await Self.build(item)
-            guard sessionID == item.id else { return }
-            composition = built.composition
-            systemTrack = built.system
-            micTrack = built.mic
-            duration = built.composition.duration.seconds
-            playerItem = AVPlayerItem(asset: built.composition)
+                let built = try await Self.build(item)
+                guard !Task.isCancelled, sessionID == item.id else { return }
+                systemTrack = built.system
+                micTrack = built.mic
+                duration = built.composition.duration.seconds
+                playerItem = AVPlayerItem(asset: built.composition)
             }
             player.replaceCurrentItem(with: playerItem)
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -73,6 +69,7 @@ final class SessionPlayer {
             }
             applyMix()
         } catch {
+            guard !Task.isCancelled, sessionID == item.id else { return }
             loadError = "Could not open this recording: \(error.localizedDescription)"
             duration = 0
         }
@@ -102,7 +99,6 @@ final class SessionPlayer {
         finalFile = nil
         systemTrack = nil
         micTrack = nil
-        composition = nil
         position = 0
         duration = 0
     }
@@ -128,7 +124,7 @@ final class SessionPlayer {
 
     private func applyMix() { player.currentItem?.audioMix = currentMix() }
 
-    /// Writes the current mix (respecting mute/volume) as one AAC .m4a.
+    /// Copies the verified file through a temporary sibling for atomic replacement.
     func exportMixed(to url: URL) async throws {
         guard let finalFile else { throw CocoaError(.fileNoSuchFile) }
         try await Task.detached {

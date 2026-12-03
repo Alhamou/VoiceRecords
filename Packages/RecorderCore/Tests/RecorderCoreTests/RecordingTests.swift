@@ -150,7 +150,7 @@ private func temp() throws -> URL {
     #expect(try Settings.load(from: url).bluetoothMic == .duringCallsOnly)
     try Data(#"{"tapClock":"defaultOutput"}"#.utf8).write(to: url)
     let loaded = try Settings.load(from: url)
-    #expect(loaded.tapClock == .defaultOutput && loaded.recordSystem)
+    #expect(loaded.tapClock == .defaultOutput && loaded.quality == .balanced)
 }
 
 @Test func resumeIntoNewPart() throws {
@@ -163,7 +163,7 @@ private func temp() throws -> URL {
                              mic: Array(repeating: 0, count: 4800))
     try first.write(silence, at: date, output: nil, input: nil, changes: [], apps: [])
     try first.roll()
-    try Data().write(to: first.folder.appendingPathComponent("mic-part-002.m4a"))
+    try Data([1]).write(to: first.folder.appendingPathComponent("mic-part-002.m4a"))
     try store.recover(except: first.meta.id)
     let (folder, meta) = try #require(store.sessions().first)
     let reopened = SessionFiles(store: store, settings: Settings(), folder: folder, meta: meta)
@@ -173,7 +173,7 @@ private func temp() throws -> URL {
     #expect(reopened.duration == 0.2)
 }
 
-@Test func balancedCompression() async throws {
+@Test(arguments: Settings.Quality.allCases) func finalCompression(quality: Settings.Quality) async throws {
     let root = try temp()
     defer { try? FileManager.default.removeItem(at: root) }
     let store = RecordingStore(root: root)
@@ -191,16 +191,49 @@ private func temp() throws -> URL {
         if second == 4 { try files.roll() }
     }
     try files.close()
-    try await SessionCompression.finish(folder: files.folder, meta: files.meta, quality: .balanced)
+    try await SessionCompression.finish(folder: files.folder, meta: files.meta, quality: quality)
     let meta = try #require(store.browse().first?.meta)
     let final = try AVAudioFile(forReading: files.folder.appendingPathComponent("recording.m4a"))
     #expect(final.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC)
-    #expect(final.fileFormat.channelCount == 1 && final.fileFormat.sampleRate == 48_000)
+    #expect(final.fileFormat.channelCount == quality.channels && final.fileFormat.sampleRate == 48_000)
     #expect(abs(Double(final.length) / 48_000 - 10) <= 0.5)
-    #expect(meta.finalBytes.map { (1..<120_000).contains($0) } == true)
+    let bytes = try #require(meta.finalBytes)
+    if quality == .balanced { #expect(bytes > 0 && bytes < 120_000) }
     #expect(meta.state == .complete)
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.folder.path).sorted() == ["meta.json", "recording.m4a"])
     let peaks = try await Waveform.peaks(for: files.folder.appendingPathComponent("recording.m4a"))
     #expect(peaks.count == 600 && peaks.allSatisfy { $0 > 0 })
     #expect(try await Waveform.peaks(for: files.folder.appendingPathComponent("recording.m4a")) == peaks)
+}
+
+@Test func launchCleanupAndCompressionRetry() async throws {
+    #expect(!(try ManualSession.bootID()).isEmpty)
+    let root = try temp()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = RecordingStore(root: root)
+    let files = try SessionFiles(store: store, settings: Settings(), date: Date())
+    let empty = files.folder.appendingPathComponent("mic-part-002.m4a")
+    try Data().write(to: empty)
+    let samples = [Float](repeating: 0.1, count: 4800)
+    try files.write(AudioBlock(start: 0, system: samples + samples, mic: samples), at: Date(),
+                    output: nil, input: nil, changes: [], apps: [])
+    let beforeRoll = files.meta
+    try files.roll()
+    try store.save(beforeRoll, in: files.folder)
+    try store.recover()
+    let meta = try #require(store.browse().first?.meta)
+    #expect(meta.state == .interrupted && meta.parts.count == 1)
+    #expect(!FileManager.default.fileExists(atPath: empty.path))
+    let mic = files.folder.appendingPathComponent("mic-part-001.m4a")
+    let data = try Data(contentsOf: mic)
+    try Data([0]).write(to: mic)
+    await #expect(throws: (any Error).self) {
+        try await SessionCompression.finish(folder: files.folder, meta: meta, quality: .balanced)
+    }
+    let pending = try #require(store.browse().first?.meta)
+    #expect(pending.state == .needsCompression)
+    #expect(FileManager.default.fileExists(atPath: files.folder.appendingPathComponent("system-part-001.m4a").path))
+    try data.write(to: mic)
+    try await SessionCompression.finish(folder: files.folder, meta: pending, quality: .balanced)
+    #expect(store.browse().first?.meta.state == .interrupted)
 }

@@ -44,8 +44,22 @@ public final class RecordingEngine: @unchecked Sendable {
         queue.sync {
             do {
                 settings = try Settings.load()
+                status.tapClock = settings.tapClock.rawValue
                 boot = try ManualSession.bootID()
-                manual = try ManualSession.load(boot: boot)
+                let saved = try ManualSession.load()
+                manual = saved.boot == boot ? saved : ManualSession()
+                if let folder = saved.folder, !folder.path.hasPrefix(store.root.path + "/"),
+                   let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
+                   var meta = try? JSONDecoder().decode(SessionMeta.self, from: data), meta.id == saved.sessionID {
+                    meta = try store.reconcile(in: folder, meta: meta)
+                    if manual.sessionID == nil && meta.state == .recording {
+                        meta.state = .interrupted
+                        meta.endedAt = meta.parts.last.map { $0.start.addingTimeInterval($0.duration) } ?? meta.startedAt
+                        try store.save(meta, in: folder)
+                        compress(folder, meta)
+                    }
+                }
+                try store.recover(except: manual.sessionID)
                 if let folder = manual.folder {
                     if let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
                        let meta = try? JSONDecoder().decode(SessionMeta.self, from: data),
@@ -53,12 +67,11 @@ public final class RecordingEngine: @unchecked Sendable {
                         files = SessionFiles(store: store, settings: settings, folder: folder, meta: meta)
                     } else { manual.stop() }
                 }
-                try store.recover(except: manual.sessionID)
                 try manual.save()
-                for entry in store.browse() where entry.meta.state == .interrupted || entry.meta.state == .needsCompression {
+                maintenance()
+                for entry in store.browse() where entry.meta.state != .recording && entry.meta.finalFile == nil && !entry.meta.parts.isEmpty {
                     compress(entry.folder, entry.meta)
                 }
-                maintenance()
                 resetClock()
                 let source = DispatchSource.makeTimerSource(queue: queue)
                 source.setEventHandler { [weak self] in self?.tick() }
@@ -95,7 +108,9 @@ public final class RecordingEngine: @unchecked Sendable {
     public func power(suspended: Bool, afterWake: Bool) {
         queue.sync {
             guard self.suspended != suspended else { return }
-            if suspended && running { halt() }
+            if suspended && running {
+                do { try halt() } catch { fail(error); return }
+            }
             self.suspended = suspended
             if !suspended { resetClock(); wakeAt = afterWake ? now + 96_000 : 0 }
             schedule()
@@ -104,7 +119,9 @@ public final class RecordingEngine: @unchecked Sendable {
     }
     public func shutdown() {
         queue.sync {
-            if running { halt() }
+            if running {
+                do { try halt() } catch { fail(error) }
+            }
             timer?.cancel()
             timer = nil
             stopped = true
@@ -119,7 +136,8 @@ public final class RecordingEngine: @unchecked Sendable {
             do {
                 switch (manual.state, command) {
                 case (.idle, .start):
-                    guard !lowDisk else { return status }
+                    checkDiskSpace()
+                    guard !lowDisk else { publish(); return status }
                     if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                         AVCaptureDevice.requestAccess(for: .audio) { _ in }
                     }
@@ -128,14 +146,15 @@ public final class RecordingEngine: @unchecked Sendable {
                     manual.start(folder: opened.folder, boot: boot)
                     resetClock()
                 case (.recording, .pause):
-                    if running { halt() }
+                    if running { try halt() }
                     manual.pause(at: Date())
                 case (.paused, .resume):
-                    guard !lowDisk else { return status }
+                    checkDiskSpace()
+                    guard !lowDisk else { publish(); return status }
                     manual.resume(at: Date())
                     resetClock()
                 case (.recording, .stop), (.paused, .stop):
-                    if running { halt() }
+                    if running { try halt() }
                     try files?.close()
                     if let files { compress(files.folder, files.meta) }
                     files = nil
@@ -184,6 +203,12 @@ public final class RecordingEngine: @unchecked Sendable {
         } catch { report(error) }
         lastRetention = now
     }
+    private func checkDiskSpace() {
+        let volume = files?.folder ?? store.root
+        status.freeDiskSpaceBytes = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+        lowDisk = RetentionManager.lowDisk(status.freeDiskSpaceBytes)
+    }
     private func report(_ error: Error) {
         status.lastError = error.localizedDescription
         log.error("\(error.localizedDescription, privacy: .public)")
@@ -193,8 +218,11 @@ public final class RecordingEngine: @unchecked Sendable {
         stopped = true
         // Keep the manifest at its last finalized pair after a storage failure.
         files = nil
-
         disconnect()
+        status.micLevelDBFS = nil
+        status.systemLevelDBFS = nil
+        status.micPeakDBFS = nil
+        status.systemPeakDBFS = nil
         status.state = .error
         status.currentSessionID = nil
         status.recordedDuration = 0
@@ -206,19 +234,16 @@ public final class RecordingEngine: @unchecked Sendable {
         }
         probe = SystemPermissionProbe()
     }
-    private func halt() {
+    private func halt() throws {
+        let end = now
         disconnect()
-        do {
-            if cursor > 0 && files != nil { try processBlocks(through: now, partial: true) }
-            try files?.roll()
-            recorder = SessionRecorder(settings: settings)
-            status.state = stopped ? .idle : .paused
-            status.micLevelDBFS = nil
-            status.systemLevelDBFS = nil
-            status.micPeakDBFS = nil
-            status.systemPeakDBFS = nil
-        } catch { fail(error) }
-        publish()
+        if cursor > 0 && files != nil && wakeAt == 0 { try processBlocks(through: end, partial: true) }
+        try files?.roll()
+        recorder = SessionRecorder(settings: settings)
+        status.micLevelDBFS = nil
+        status.systemLevelDBFS = nil
+        status.micPeakDBFS = nil
+        status.systemPeakDBFS = nil
     }
     private func tick() {
         guard !stopped else { return }
@@ -226,14 +251,14 @@ public final class RecordingEngine: @unchecked Sendable {
         if frame - lastRetention >= 3600 * 48_000 { maintenance() }
         if lastDisk == 0 || frame - lastDisk >= 10 * 48_000 {
             lastDisk = frame
-            status.freeDiskSpaceBytes = try? store.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                .volumeAvailableCapacityForImportantUsage
-            let low = RetentionManager.lowDisk(status.freeDiskSpaceBytes)
-            if low != lowDisk {
-                lowDisk = low
-                if low && manual.state == .recording { halt(); manual.pause(at: Date()); do { try manual.save() } catch { fail(error) } }
-                if !low { resetClock() }
-            }
+            let previouslyLow = lowDisk
+            checkDiskSpace()
+            if lowDisk && manual.state == .recording {
+                do { try halt() } catch { fail(error); return }
+                manual.pause(at: Date())
+                do { try manual.save() } catch { fail(error) }
+                schedule()
+            } else if previouslyLow && !lowDisk { resetClock() }
         }
         guard running, frame >= wakeAt else { publish(); return }
         if wakeAt > 0 { resetClock(); wakeAt = 0 }
@@ -275,8 +300,8 @@ public final class RecordingEngine: @unchecked Sendable {
         output = outputs.first { $0.id == defaultOut }
         let clock = settings.tapClock == .builtInOutput ? outputs.first { $0.transport == .builtIn } ?? output : output
         let input = MicCapture.select(devices: inputs, defaultID: defaultIn, calls: activity.calls, settings: settings)
-        configure(system, desired: settings.recordSystem ? clock : nil, exclusions: activity.exclusions)
-        configure(mic, desired: settings.recordMic && status.microphonePermission == .granted ? input : nil, exclusions: [])
+        configure(system, desired: clock, exclusions: activity.exclusions)
+        configure(mic, desired: status.microphonePermission == .granted ? input : nil, exclusions: [])
         var keys: Set<ObservedProperty> = [.init(hal, Source.system.selector), .init(hal, Source.mic.selector),
             .init(hal, kAudioHardwarePropertyDevices), .init(hal, kAudioHardwarePropertyProcessObjectList)]
         for device in [clock, input].compactMap({ $0 }) {
@@ -376,10 +401,17 @@ public final class RecordingEngine: @unchecked Sendable {
         if lowDisk { status.warning = "Less than 2 GB free" }
         else if running {
             if let issue = captureIssues.sorted(by: { $0.key < $1.key }).first { status.warning = issue.value }
-            else if settings.recordMic && mic.device == nil { status.warning = "Microphone unavailable" }
-            else if settings.recordSystem && system.device == nil { status.warning = "System audio unavailable" }
+            else if mic.device == nil { status.warning = "Microphone unavailable" }
+            else if system.device == nil { status.warning = "System audio unavailable" }
             else if probe.permission == .probablyDenied { status.warning = "System audio permission probably denied" }
             else if let fixed = settings.micDeviceUID, mic.device?.uid != fixed { status.warning = "Selected microphone unavailable or overridden" }
+        }
+        if !running {
+            status.micPeakDBFS = nil
+            status.systemPeakDBFS = nil
+            status.micLevelDBFS = nil
+            status.systemLevelDBFS = nil
+            status.outputDeviceName = nil
         }
         if stopped { return }
         status.state = manual.state == .recording && !running ? .paused : manual.state

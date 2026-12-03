@@ -19,7 +19,7 @@ struct RetentionManager {
         for item in items.sorted(by: { $0.meta.startedAt < $1.meta.startedAt }) {
             let tooOld = cutoff.map { item.meta.startedAt < $0 } ?? false
             let tooBig = limit.map { Double(bytes) > $0 } ?? false
-            guard !item.meta.starred, item.meta.state != .recording, tooOld || tooBig else { continue }
+            guard !item.meta.starred, item.meta.state != .recording, item.meta.state != .needsCompression, tooOld || tooBig else { continue }
             try trash(item.folder)
             bytes -= item.size
         }

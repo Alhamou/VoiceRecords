@@ -41,12 +41,12 @@ struct ManualSession: Codable {
     }
 
     static let url = Settings.defaultURL.deletingLastPathComponent().appendingPathComponent("state.json")
-    static func load(from url: URL = url, boot: String) throws -> Self {
+    static func load(from url: URL = url, boot: String? = nil) throws -> Self {
         guard FileManager.default.fileExists(atPath: url.path) else { return Self() }
         let data = try Data(contentsOf: url)
         if let old = try JSONSerialization.jsonObject(with: data) as? [String: Any], old["paused"] != nil { return Self() }
         let saved = try JSONDecoder().decode(Self.self, from: data)
-        return saved.boot == boot ? saved : Self()
+        return boot == nil || saved.boot == boot ? saved : Self()
     }
     func save(to url: URL = Self.url) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

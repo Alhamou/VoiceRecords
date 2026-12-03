@@ -47,9 +47,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         if status.state == .recording {
-        meter("Mic", device: status.micDeviceName, level: status.micLevelDBFS)
-        meter("System", device: status.outputDeviceName, level: status.systemLevelDBFS)
-
+            meter("Mic", device: status.micDeviceName, level: status.micLevelDBFS)
+            meter("System", device: status.outputDeviceName, level: status.systemLevelDBFS)
         }
         if let fix = permissionFix() {
             menu.addItem(.separator())

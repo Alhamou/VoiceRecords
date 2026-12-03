@@ -16,8 +16,6 @@ struct SessionItem: Identifiable, Equatable {
         var seen = Set<String>()
         return meta.audibleApps.map(\.name).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
-    var hasSystemAudio: Bool { meta.parts.contains { ($0.system.peakDb ?? -.infinity) > -60 } }
-    var hasMicAudio: Bool { meta.parts.contains { ($0.mic.peakDb ?? -.infinity) > -50 } }
     var micDevices: [String] {
         var seen = Set<String>()
         return meta.parts.compactMap(\.mic.deviceName).filter { seen.insert($0).inserted }
@@ -32,7 +30,6 @@ struct DayGroup: Identifiable, Equatable {
     let day: Date
     var sessions: [SessionItem]
     var id: Date { day }
-    var total: TimeInterval { sessions.reduce(0) { $0 + $1.duration } }
 }
 
 @MainActor @Observable
@@ -78,7 +75,7 @@ final class LibraryModel {
     func refreshRecorder() async {
         do {
             recorder = try await RecorderClient.status()
-            recorderError = nil
+            recorderError = recorder?.state == .error ? recorder?.lastError : nil
         } catch {
             recorder = nil
             recorderError = "Recorder not reachable"
@@ -157,12 +154,7 @@ final class LibraryModel {
         } catch { NSSound.beep() }
     }
 
-    private func replace(_ id: String, _ change: (inout SessionItem) -> Void) {
-        if let i = all.firstIndex(where: { $0.id == id }) { change(&all[i]) }
-        for d in days.indices {
-            if let i = days[d].sessions.firstIndex(where: { $0.id == id }) { change(&days[d].sessions[i]) }
-        }
-    }
+
 }
 
 enum Format {

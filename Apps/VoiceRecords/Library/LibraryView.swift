@@ -109,7 +109,14 @@ private struct RecordingPanel: View {
                     Button(recording ? "Pause" : "Resume", systemImage: recording ? "pause.fill" : "play.fill") {
                         Task { await model.perform(recording ? .pause : .resume) }
                     }
-                    Button("Stop", systemImage: "stop.fill") { Task { await model.perform(.stop) } }
+                    Button("Stop", systemImage: "stop.fill") {
+                        Task {
+                            if let id = status?.currentSessionID, title != status?.sessionTitle {
+                                await model.rename(id, title: title)
+                            }
+                            await model.perform(.stop)
+                        }
+                    }
                         .buttonStyle(.borderedProminent)
                 }.controlSize(.large)
             } else {

@@ -15,8 +15,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public var tapClock = TapClock.builtInOutput
     public var preferredMicUID: String?
     public var micDeviceUID: String?
-    public var recordSystem = true
-    public var recordMic = true
     public var excludedBundleIDs: [String] = []
     public var maxSegmentMinutes = 10.0
     public var storageRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music/VoiceRecords").path

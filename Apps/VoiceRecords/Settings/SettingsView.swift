@@ -134,22 +134,18 @@ private struct SourcesTab: View {
     @Bindable var model: SettingsModel
     var body: some View {
         Form {
-            Toggle("Record system audio (everything the Mac plays)", isOn: $model.settings.recordSystem)
-            Toggle("Record microphone", isOn: $model.settings.recordMic)
             Picker("Microphone", selection: $model.settings.micDeviceUID) {
                 Text("Automatic (recommended)").tag(String?.none)
                 ForEach(model.inputs.filter { !$0.isVirtual }) { device in
                     Text(device.name + (device.isBluetooth ? " (Bluetooth)" : "")).tag(String?.some(device.uid))
                 }
             }
-            .disabled(!model.settings.recordMic)
             Picker("Preferred wired mic", selection: $model.settings.preferredMicUID) {
                 Text("First USB mic, then built-in").tag(String?.none)
                 ForEach(model.inputs.filter { !$0.isVirtual && !$0.isBluetooth }) { device in
                     Text(device.name).tag(String?.some(device.uid))
                 }
             }
-            .disabled(!model.settings.recordMic)
             Picker("Bluetooth headset mic", selection: $model.settings.bluetoothMic) {
                 Text("Only during calls").tag(RecorderCore.Settings.BluetoothMic.duringCallsOnly)
                 Text("Always").tag(RecorderCore.Settings.BluetoothMic.always)

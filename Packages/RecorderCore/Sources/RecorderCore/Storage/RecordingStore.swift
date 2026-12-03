@@ -70,7 +70,10 @@ public struct RecordingStore: Sendable {
     }
 
     func recover(except id: String? = nil) throws {
-        for (folder, var meta) in try sessions() where meta.state == .recording && meta.id != id {
+        for entry in browse() {
+            var meta = try reconcile(in: entry.folder, meta: entry.meta)
+            let folder = entry.folder
+            guard meta.state == .recording, meta.id != id else { continue }
             meta.state = .interrupted
             meta.endedAt = meta.parts.last.map { $0.start.addingTimeInterval($0.duration) } ?? meta.startedAt
             try save(meta, in: folder)

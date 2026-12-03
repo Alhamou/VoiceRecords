@@ -1,7 +1,7 @@
 # VoiceRecords — instructions for Codex
 
 Native macOS app (Swift + SwiftUI) that **records everything the Mac plays (system output) and
-everything the selected microphone hears (input), all the time, in the background**, no matter
+everything the selected microphone hears (input), from manual Start until Pause or Stop**, no matter
 which app produces the sound and whether the VoiceRecords window is open or not.
 
 The full spec, architecture and phase list are in **[PLAN.md](PLAN.md)**. Read it fully before
@@ -27,7 +27,7 @@ short report (what was built, what was tested, what is left).
 7. **Everything stays local.** No network code, no analytics, no uploads.
 8. **Never try to hide or suppress** the macOS recording indicators (orange mic dot, purple
    system-audio indicator). They are expected.
-9. Core logic (segmenter, VAD, ring buffer, retention, storage/meta) lives in the local Swift
+9. Core logic (manual session state, segmenter, ring buffer, retention, storage/meta) lives in the local Swift
    package `Packages/RecorderCore` and must have unit tests runnable with `swift test`.
 10. Logging: `os.Logger(subsystem: "de.hamou.VoiceRecords", category: ...)`.
 11. Commit at the end of every phase with a clear message (`Phase N: ...`). Do not push.

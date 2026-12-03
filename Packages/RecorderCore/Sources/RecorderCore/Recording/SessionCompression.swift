@@ -20,6 +20,10 @@ enum SessionCompression {
         }
         var cursor = CMTime.zero
         for part in meta.parts.sorted(by: { $0.index < $1.index }) {
+            guard part.index > 0, part.system.file == String(format: "system-part-%03d.m4a", part.index),
+                  part.mic.file == String(format: "mic-part-%03d.m4a", part.index) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
             let length = CMTime(seconds: part.duration, preferredTimescale: 48_000)
             for (track, file) in zip(tracks, [part.system.file, part.mic.file]) {
                 let asset = AVURLAsset(url: folder.appendingPathComponent(file))
