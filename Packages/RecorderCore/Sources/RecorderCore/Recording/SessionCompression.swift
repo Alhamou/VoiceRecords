@@ -7,7 +7,7 @@ enum SessionCompression {
         var pending = meta
         pending.interrupted = meta.state == .interrupted || meta.interrupted == true
         pending.state = .needsCompression
-        try store.save(pending, in: folder)
+        try store.update(in: folder) { $0.interrupted = pending.interrupted; $0.state = pending.state }
         let fm = FileManager.default
         let temp = folder.appendingPathComponent(".mix-\(UUID()).m4a")
         defer { try? fm.removeItem(at: temp) }
@@ -75,7 +75,11 @@ enum SessionCompression {
         pending.finalBytes = Int64(try final.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         pending.finalFile = final.lastPathComponent
         pending.state = pending.interrupted == true ? .interrupted : .complete
-        try store.save(pending, in: folder)
+        try store.update(in: folder) {
+            $0.finalFile = pending.finalFile
+            $0.finalBytes = pending.finalBytes
+            $0.state = pending.state
+        }
         for part in meta.parts {
             for track in [part.system, part.mic] { try fm.removeItem(at: folder.appendingPathComponent(track.file)) }
         }

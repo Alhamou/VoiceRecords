@@ -8,6 +8,7 @@ struct SessionItem: Identifiable, Equatable {
     var meta: SessionMeta
     var id: String { meta.id }
 
+    var bytes: Int64 = 0
     var start: Date { meta.startedAt }
     var duration: TimeInterval { meta.parts.reduce(0) { $0 + $1.duration } }
     var isLive: Bool { meta.state == .recording }
@@ -41,29 +42,21 @@ final class LibraryModel {
     private(set) var recorder: RecorderStatus?
     private(set) var recorderError: String?
     var search = ""
-    var selectedDay: Date?
     var selectedSession: String?
-
+    var showAll = false
+    var selectedDevices: (mic: String?, output: String?) = (nil, nil)
     private var all: [SessionItem] = []
     private var store: RecordingStore { RecordingStore(root: URL(fileURLWithPath: settings.storageRoot)) }
 
     var visibleDays: [DayGroup] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return days }
+        let query = search.trimmingCharacters(in: .whitespaces)
         return days.compactMap { group in
             let matches = group.sessions.filter { item in
-                item.appNames.contains { $0.lowercased().contains(query) }
-                    || item.micDevices.contains { $0.lowercased().contains(query) }
-                    || item.outputDevices.contains { $0.lowercased().contains(query) }
-                    || item.start.formatted(date: .long, time: .shortened).lowercased().contains(query)
+                (showAll || item.duration > 0) && (query.isEmpty ||
+                ([item.meta.displayTitle, item.start.formatted()] + item.appNames).contains { $0.localizedCaseInsensitiveContains(query) })
             }
             return matches.isEmpty ? nil : DayGroup(day: group.day, sessions: matches)
         }
-    }
-
-    var sessionsForSelectedDay: [SessionItem] {
-        guard let day = selectedDay else { return visibleDays.first?.sessions ?? [] }
-        return visibleDays.first { $0.day == day }?.sessions ?? []
     }
 
     func session(_ id: String?) -> SessionItem? { id.flatMap { id in all.first { $0.id == id } } }
@@ -71,15 +64,15 @@ final class LibraryModel {
     func reload() async {
         settings = (try? RecorderCore.Settings.load()) ?? RecorderCore.Settings()
         let store = self.store
-        let items = await Task.detached { store.browse().map { SessionItem(folder: $0.folder, meta: $0.meta) } }.value
+        let items = await Task.detached { store.browse().map {
+            SessionItem(folder: $0.folder, meta: $0.meta, bytes: $0.meta.finalBytes ?? SettingsModel.folderSize($0.folder))
+        } }.value
         guard items != all else { return }
         all = items
         let calendar = Calendar.current
         let grouped = Dictionary(grouping: items) { calendar.startOfDay(for: $0.start) }
         days = grouped.map { DayGroup(day: $0.key, sessions: $0.value.sorted { $0.start > $1.start }) }
             .sorted { $0.day > $1.day }
-        if let day = selectedDay, !days.contains(where: { $0.day == day }) { selectedDay = nil }
-        if selectedDay == nil { selectedDay = days.first?.day }
     }
 
     func refreshRecorder() async {
@@ -95,14 +88,30 @@ final class LibraryModel {
     // MARK: recording controls
 
     private(set) var inputs: [AudioDeviceInfo] = AudioDevices.inputs()
-    var isRecordingOn: Bool { recorder?.currentSessionID != nil }
-
-    func setRecording(_ on: Bool) async {
+    private(set) var busy = false
+    func perform(_ command: RecordingEngine.Command) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
         do {
-            if on && Agent.status != "enabled" { try Agent.service.register() }
-            recorder = try await RecorderClient.perform(on ? .start : .stop)
+            if command == .start && Agent.status != "enabled" { try Agent.service.register() }
+            recorder = try await RecorderClient.perform(command)
+            recorderError = recorder?.lastError
+            await reload()
         } catch { recorderError = error.localizedDescription }
-        await refreshRecorder()
+    }
+    func rename(_ id: String, title: String) async {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        do {
+            if recorder?.currentSessionID == id {
+                guard try await RecorderClient.rename(id, title: clean) else { throw CocoaError(.fileWriteUnknown) }
+                await refreshRecorder()
+            } else if let item = session(id), !item.isLive {
+                try store.update(in: item.folder) { $0.title = clean }
+            }
+            await reload()
+        } catch { recorderError = error.localizedDescription }
     }
 
     func setMic(_ uid: String?) async {
@@ -116,17 +125,18 @@ final class LibraryModel {
         await refreshRecorder()
     }
 
-    func refreshInputs() { inputs = AudioDevices.inputs().filter { !$0.isVirtual } }
+    func refreshInputs() {
+        inputs = AudioDevices.inputs().filter { !$0.isVirtual }
+        selectedDevices = AudioDevices.selection(settings: settings)
+    }
 
     // MARK: actions
 
     func toggleStar(_ item: SessionItem) {
         guard !item.isLive else { return }      // the recorder owns meta.json while a session is open
-        var meta = item.meta
-        meta.starred.toggle()
         do {
-            try store.save(meta, in: item.folder)
-            replace(item.id) { $0.meta = meta }
+            try store.update(in: item.folder) { $0.starred.toggle() }
+            Task { await reload() }
         } catch { NSSound.beep() }
     }
 

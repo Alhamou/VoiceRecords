@@ -4,166 +4,149 @@ import RecorderCore
 struct LibraryView: View {
     @State private var model = LibraryModel()
     @State private var player = SessionPlayer()
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationSplitView {
-            List(model.visibleDays, selection: $model.selectedDay) { group in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(group.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                    Text("\(group.sessions.count) recordings · \(Format.duration(group.total))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .tag(group.day)
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 220)
-            .overlay {
-                if model.days.isEmpty {
-                    ContentUnavailableView("No recordings yet", systemImage: "waveform",
-                                           description: Text("Sessions appear here as soon as your Mac plays or hears sound."))
-                }
-            }
-        } content: {
-            List(model.sessionsForSelectedDay, selection: $model.selectedSession) { item in
-                SessionRow(item: item).tag(item.id)
-                    .contextMenu { actions(for: item) }
-            }
-            .navigationSplitViewColumnWidth(min: 260, ideal: 320)
-        } detail: {
-            Group {
-                if let item = model.session(model.selectedSession) {
-                    SessionDetailView(item: item, model: model, player: player)
-                } else {
-                    ContentUnavailableView("Select a recording", systemImage: "play.circle")
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 400, ideal: 460)
-        }
-        .searchable(text: $model.search, placement: .toolbar, prompt: "Apps, devices, dates")
-        .toolbar {
-            ToolbarItemGroup(placement: .principal) {
-                RecorderStatusBadge(model: model)
-                Button {
-                    Task { await model.setRecording(!model.isRecordingOn) }
-                } label: {
-                    Label(model.isRecordingOn ? "Stop Recording" : "Start Recording",
-                          systemImage: model.isRecordingOn ? "stop.circle.fill" : "record.circle")
-                        .labelStyle(.titleAndIcon)
-                }
-                .tint(model.isRecordingOn ? .red : .accentColor)
-                .help(model.isRecordingOn ? "Stop recording until you start it again" : "Start recording")
-                Menu {
-                    Picker("Microphone", selection: Binding(
-                        get: { model.settings.micDeviceUID },
-                        set: { uid in Task { await model.setMic(uid) } })) {
-                        Text("Automatic").tag(String?.none)
-                        ForEach(model.inputs) { device in
-                            Text(device.name).tag(String?.some(device.uid))
+            List(selection: $model.selectedSession) {
+                Label("Now", systemImage: "record.circle").tag("now")
+                ForEach(model.visibleDays) { group in
+                    Section(Calendar.current.isDateInToday(group.day) ? "Today" : Calendar.current.isDateInYesterday(group.day) ?
+                            "Yesterday" : group.day.formatted(date: .abbreviated, time: .omitted)) {
+                        ForEach(group.sessions) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(item.meta.displayTitle).font(.headline).lineLimit(1)
+                                    if item.meta.starred { Image(systemName: "star.fill").imageScale(.small) }
+                                }
+                                Text([item.start.formatted(date: .omitted, time: .shortened), Format.duration(item.duration),
+                                      ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)].joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if !item.appNames.isEmpty {
+                                    HStack(spacing: 4) {
+                                        ForEach(item.meta.audibleApps.prefix(3), id: \.bundleID) { app in
+                                            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
+                                                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 14, height: 14)
+                                            }
+                                        }
+                                        Text(item.appNames.joined(separator: ", ")).lineLimit(1)
+                                    }.font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.padding(.vertical, 4).tag(item.id)
                         }
                     }
-                    .pickerStyle(.inline)
-                } label: {
-                    Label(model.recorder?.micDeviceName ?? "Microphone", systemImage: "mic")
-                        .labelStyle(.titleAndIcon)
                 }
-                .onAppear { model.refreshInputs() }
-                .help("Which microphone to record")
+            }
+            .safeAreaInset(edge: .bottom) {
+                Toggle("Show all recordings", isOn: $model.showAll).controlSize(.small)
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
+            }
+            .navigationSplitViewColumnWidth(min: 240, ideal: 288, max: 360)
+        } detail: {
+            if let item = model.session(model.selectedSession), item.id != model.recorder?.currentSessionID {
+                SessionDetailView(item: item, model: model, player: player)
+                    .onDisappear { player.stop() }
+            } else {
+                RecordingPanel(model: model)
             }
         }
-        .frame(minWidth: 1060, minHeight: 560)
+        .searchable(text: $model.search, placement: .toolbar, prompt: "Search recordings")
+        .toolbar {
+            if model.recorder?.state == .recording {
+                Button { model.selectedSession = "now" } label: {
+                    Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
+                }
+            }
+        }
+        .frame(minWidth: 980, minHeight: 620)
         .task {
-            // Library and recorder state refresh while the window is open.
+            model.selectedSession = "now"
             while !Task.isCancelled {
                 await model.reload()
-                await model.refreshRecorder()
                 model.refreshInputs()
                 try? await Task.sleep(for: .seconds(3))
             }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.reload() } }
-        }
-    }
-
-    @ViewBuilder
-    private func actions(for item: SessionItem) -> some View {
-        Button(item.meta.starred ? "Unstar" : "Star (keep forever)") { model.toggleStar(item) }
-            .disabled(item.isLive)
-        Button("Show in Finder") { model.showInFinder(item) }
-        Divider()
-        Button("Move to Trash", role: .destructive) { model.moveToTrash(item) }
-            .disabled(item.isLive)
-    }
-}
-
-private struct SessionRow: View {
-    let item: SessionItem
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: item.isLive ? "record.circle.fill" : (item.meta.state == .interrupted ? "exclamationmark.circle" : "waveform"))
-                .foregroundStyle(item.isLive ? .red : (item.meta.state == .interrupted ? .orange : .secondary))
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(item.start.formatted(date: .omitted, time: .shortened)).font(.headline)
-                    Text(item.isLive ? "recording…" : Format.duration(item.duration))
-                        .foregroundStyle(.secondary).monospacedDigit()
-                    Spacer()
-                    if item.meta.starred { Image(systemName: "star.fill").foregroundStyle(.yellow) }
-                }
-                Text(item.appNames.isEmpty ? "—" : item.appNames.joined(separator: ", "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                HStack(spacing: 6) {
-                    if item.hasMicAudio { Badge(text: "Mic", color: .orange) }
-                    if item.hasSystemAudio { Badge(text: "System", color: .blue) }
-                }
+        .task {
+            while !Task.isCancelled {
+                await model.refreshRecorder()
+                try? await Task.sleep(for: .milliseconds(model.recorder?.state == .recording ? 100 : 800))
             }
         }
-        .padding(.vertical, 3)
     }
 }
 
-struct Badge: View {
-    let text: String
-    let color: Color
-    var body: some View {
-        Text(text).font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(color.opacity(0.18), in: Capsule())
-            .foregroundStyle(color)
-    }
-}
-
-private struct RecorderStatusBadge: View {
+private struct RecordingPanel: View {
     let model: LibraryModel
+    @State private var title = ""
+    private var status: RecorderStatus? { model.recorder }
+    private var active: Bool { status?.currentSessionID != nil }
+    private var recording: Bool { status?.state == .recording }
 
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(label).font(.callout)
+        VStack(spacing: 24) {
+            if active {
+                TextField("Recording title", text: $title)
+                    .textFieldStyle(.plain).multilineTextAlignment(.center).font(.title2)
+                    .onSubmit { if let id = status?.currentSessionID { Task { await model.rename(id, title: title) } } }
+                HStack {
+                    if recording {
+                        Image(systemName: "circle.fill").foregroundStyle(.red).symbolEffect(.pulse)
+                    }
+                    Text(recording ? "Recording" : "Paused").font(.headline)
+                }
+                Text(clock(status?.recordedDuration ?? 0))
+                    .font(.system(size: 64, weight: .light, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(recording ? .primary : .secondary)
+                    .accessibilityLabel("Recorded time " + clock(status?.recordedDuration ?? 0))
+                if (status?.pausedDuration ?? 0) > 0 { Text("Paused " + clock(status?.pausedDuration ?? 0)).foregroundStyle(.secondary) }
+                if recording {
+                    VStack(spacing: 16) {
+                        meter("Microphone", status?.micLevelDBFS)
+                        meter("System audio", status?.systemLevelDBFS)
+                    }
+                }
+                HStack(spacing: 16) {
+                    Button(recording ? "Pause" : "Resume", systemImage: recording ? "pause.fill" : "play.fill") {
+                        Task { await model.perform(recording ? .pause : .resume) }
+                    }
+                    Button("Stop", systemImage: "stop.fill") { Task { await model.perform(.stop) } }
+                        .buttonStyle(.borderedProminent)
+                }.controlSize(.large)
+            } else {
+                Button { Task { await model.perform(.start) } } label: {
+                    Image(systemName: "record.circle").font(.system(size: 64)).foregroundStyle(.red)
+                }.buttonStyle(.plain).accessibilityLabel("Start Recording")
+                Text("Start Recording").font(.largeTitle.weight(.semibold))
+                Text("Record what your Mac plays and what you say.").foregroundStyle(.secondary)
+            }
+            HStack(spacing: 16) {
+                Menu {
+                    Picker("Microphone", selection: Binding(get: { model.settings.micDeviceUID },
+                        set: { uid in Task { await model.setMic(uid) } })) {
+                        Text("Automatic").tag(String?.none)
+                        ForEach(model.inputs) { Text($0.name).tag(String?.some($0.uid)) }
+                    }
+                } label: { Label(status?.micDeviceName ?? model.selectedDevices.mic ?? "No microphone", systemImage: "mic") }
+                Label(status?.outputDeviceName ?? model.selectedDevices.output ?? "No output", systemImage: "speaker.wave.2")
+            }.fixedSize().font(.callout)
+            if let message = status?.warning ?? model.recorderError { Text(message).font(.callout).foregroundStyle(.secondary) }
         }
-        .padding(.horizontal, 10).padding(.vertical, 4)
-        .background(.quaternary.opacity(0.5), in: Capsule())
-        .help(model.recorder?.warning ?? model.recorderError ?? "")
+        .padding(32).frame(maxWidth: 540).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .disabled(model.busy)
+        .animation(.smooth, value: status?.state)
+        .onChange(of: status?.sessionTitle, initial: true) { _, value in title = value ?? "" }
     }
 
-    private var label: String {
-        guard let status = model.recorder else { return model.recorderError ?? "…" }
-        if status.state == .paused { return "Paused" }
-        if let warning = status.warning { return warning }
-        switch status.state {
-        case .recording: return "Recording · " + Format.duration(status.recordedDuration)
-        case .idle: return "Idle"
-        case .paused: return "Paused"
-        case .error: return status.lastError ?? "Error"
-        }
+    private func clock(_ seconds: Double) -> String {
+        let s = Int(seconds)
+        return String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
     }
-
-    private var color: Color {
-        guard let status = model.recorder else { return .gray }
-        if status.state == .paused { return .gray }
-        if status.warning != nil || status.state == .error { return .yellow }
-        return status.state == .recording ? .red : .green
+    private func meter(_ name: String, _ db: Double?) -> some View {
+        HStack {
+            Text(name).frame(width: 100, alignment: .leading)
+            ProgressView(value: max(0, min(1, ((db ?? -60) + 60) / 60)))
+                .animation(.linear(duration: 0.1), value: db).accessibilityLabel(name + " level")
+        }
     }
 }

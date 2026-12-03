@@ -10,6 +10,7 @@ public enum RecorderService {
     func pause(reply: @escaping (Data) -> Void)
     func resume(reply: @escaping (Data) -> Void)
     func stop(reply: @escaping (Data) -> Void)
+    func rename(_ sessionID: String, title: String, reply: @escaping (Bool) -> Void)
     func status(reply: @escaping (Data) -> Void)
     func reloadSettings(reply: @escaping (Bool) -> Void)
     func requestMicPermission(reply: @escaping (Bool) -> Void)

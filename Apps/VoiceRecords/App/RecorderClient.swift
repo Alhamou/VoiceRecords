@@ -60,6 +60,10 @@ enum RecorderClient {
         try await Task.detached { try call { recorder, done in recorder.reloadSettings { done($0) } } }.value
     }
 
+    static func rename(_ id: String, title: String) async throws -> Bool {
+        try await Task.detached { try call { recorder, done in recorder.rename(id, title: title, reply: done) } }.value
+    }
+
     static func requestMicPermission() async throws -> Bool {
         try await Task.detached { try call { recorder, done in recorder.requestMicPermission { done($0) } } }.value
     }

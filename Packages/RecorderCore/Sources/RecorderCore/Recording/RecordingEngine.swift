@@ -150,6 +150,15 @@ public final class RecordingEngine: @unchecked Sendable {
         }
     }
 
+    public func rename(_ id: String, title: String) throws -> Bool {
+        try queue.sync {
+            guard let files, files.meta.id == id else { return false }
+            try files.rename(title)
+            publish()
+            return true
+        }
+    }
+
     public func reloadSettings() throws {
         try queue.sync {
             settings = try Settings.load()

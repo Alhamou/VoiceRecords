@@ -26,6 +26,21 @@ public struct RecordingStore: Sendable {
         try encoder.encode(meta).write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
     }
 
+    public func update(in folder: URL, _ change: (inout SessionMeta) -> Void) throws {
+        let url = folder.appendingPathComponent("meta.json")
+        var coordinationError: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordinationError) { target in
+            result = Result {
+                var meta = try JSONDecoder().decode(SessionMeta.self, from: Data(contentsOf: target))
+                change(&meta)
+                try save(meta, in: target.deletingLastPathComponent())
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        try result?.get()
+    }
+
     func sessions() throws -> [(URL, SessionMeta)] {
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let files = fm.enumerator(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey], options: [.skipsHiddenFiles])

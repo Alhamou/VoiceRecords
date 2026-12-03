@@ -84,7 +84,9 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }
-            SourcesTab(model: model).tabItem { Label("Sources", systemImage: "mic") }
+            SourcesTab(model: model).tabItem { Label("Microphone", systemImage: "mic") }
+            Form { ExcludedApps(ids: $model.settings.excludedBundleIDs) }.formStyle(.grouped)
+                .tabItem { Label("Excluded apps", systemImage: "app.badge") }
             StorageTab(model: model).tabItem { Label("Storage", systemImage: "internaldrive") }
         }
         .frame(width: 560)
@@ -102,7 +104,7 @@ private struct GeneralTab: View {
     @Bindable var model: SettingsModel
     var body: some View {
         Form {
-            Toggle("Record in the background", isOn: $model.recordingOn)
+            Toggle("Launch recorder at login", isOn: $model.recordingOn)
             Text(model.recordingOn
                  ? "The recorder starts at login and keeps running when this window is closed."
                  : "Nothing is recorded while this is off.")
@@ -155,9 +157,7 @@ private struct SourcesTab: View {
             }
             Text("Opening a Bluetooth mic switches AirPods and headsets to call quality. During a Teams, Zoom or WhatsApp call they are in call mode anyway, so the call is recorded from the mic you talk into.")
                 .font(.caption).foregroundStyle(.secondary)
-            Section("Don't record these apps") {
-                ExcludedApps(ids: $model.settings.excludedBundleIDs)
-            }
+
         }
         .formStyle(.grouped)
         .onAppear { model.refresh() }

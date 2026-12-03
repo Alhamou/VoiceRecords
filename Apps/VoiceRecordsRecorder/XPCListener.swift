@@ -26,6 +26,10 @@ final class XPCListener: NSObject, NSXPCListenerDelegate {
 private final class RecorderEndpoint: NSObject, RecorderXPCProtocol {
     private let engine: RecordingEngine
     init(engine: RecordingEngine) { self.engine = engine }
+    func rename(_ sessionID: String, title: String, reply: @escaping (Bool) -> Void) {
+        reply((try? engine.rename(sessionID, title: title)) == true)
+    }
+
     func status(reply: @escaping (Data) -> Void) {
         let snapshot = engine.snapshot()
         do {

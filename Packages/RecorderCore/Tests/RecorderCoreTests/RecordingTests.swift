@@ -200,4 +200,7 @@ private func temp() throws -> URL {
     #expect(meta.finalBytes.map { (1..<120_000).contains($0) } == true)
     #expect(meta.state == .complete)
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.folder.path).sorted() == ["meta.json", "recording.m4a"])
+    let peaks = try await Waveform.peaks(for: files.folder.appendingPathComponent("recording.m4a"))
+    #expect(peaks.count == 600 && peaks.allSatisfy { $0 > 0 })
+    #expect(try await Waveform.peaks(for: files.folder.appendingPathComponent("recording.m4a")) == peaks)
 }

@@ -57,6 +57,11 @@ final class SessionFiles {
         frames += block.frames
     }
 
+    func rename(_ title: String) throws {
+        meta.title = title
+        try store.save(meta, in: folder)
+    }
+
     func roll() throws {
         system?.close()
         mic?.close()
