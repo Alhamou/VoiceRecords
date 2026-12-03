@@ -17,6 +17,7 @@ enum Agent {
 
     enum Command: String {
         case register = "--register", unregister = "--unregister", status = "--status", xpcStatus = "--xpc-status"
+        case start = "--start", pause = "--pause", resume = "--resume", stop = "--stop"
 
         @MainActor
         func run() throws -> String {
@@ -25,6 +26,10 @@ enum Agent {
             case .unregister: try Agent.service.unregister()
             case .status: break
             case .xpcStatus: return try RecorderClient.statusJSON()
+            case .start: return try RecorderClient.performJSON(.start)
+            case .pause: return try RecorderClient.performJSON(.pause)
+            case .resume: return try RecorderClient.performJSON(.resume)
+            case .stop: return try RecorderClient.performJSON(.stop)
             }
             return Agent.status
         }

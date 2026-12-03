@@ -42,6 +42,19 @@ enum RecorderClient {
         }.value
     }
 
+    /// For the `--start/--pause/--resume/--stop` command-line flags (testing without the UI).
+    static func performJSON(_ command: RecordingEngine.Command) throws -> String {
+        let data: Data = try call { recorder, done in
+            switch command {
+            case .start: recorder.start(reply: done)
+            case .pause: recorder.pause(reply: done)
+            case .resume: recorder.resume(reply: done)
+            case .stop: recorder.stop(reply: done)
+            }
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     static func perform(_ command: RecordingEngine.Command) async throws -> RecorderStatus {
         try await Task.detached {
             let data: Data = try call { recorder, done in
