@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import RecorderCore
 
@@ -49,14 +50,8 @@ struct LibraryView: View {
                 RecordingPanel(model: model)
             }
         }
-        .searchable(text: $model.search, placement: .sidebar, prompt: "Search recordings")
-        .toolbar {
-            if model.recorder?.state == .recording {
-                Button { model.selectedSession = "now" } label: {
-                    Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
-                }
-            }
-        }
+        // No title or search in the toolbar: nothing there can jump while the sidebar animates.
+        .toolbar(removing: .title)
         .frame(minWidth: 980, minHeight: 620)
         .task {
             model.selectedSession = "now"
@@ -151,3 +146,4 @@ private struct RecordingPanel: View {
         }
     }
 }
+
