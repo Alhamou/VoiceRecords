@@ -48,13 +48,16 @@ struct SessionDetailView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                TextField("Recording title", text: $title).textFieldStyle(.plain).font(.title.weight(.semibold))
+                TextField("Recording title", text: $title).textFieldStyle(.plain).font(.title.weight(.semibold)).lineLimit(1)
                     .onSubmit { Task { await model.rename(item.id, title: title) } }
                 Text(item.start.formatted(date: .complete, time: .shortened)).foregroundStyle(.secondary)
                 Text(item.appNames.isEmpty ? "No app detected" : item.appNames.joined(separator: ", "))
                     .foregroundStyle(.secondary)
             }
-            Spacer()
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            // Fixed-size action group: while the sidebar opens the detail column narrows for a moment,
+            // and without this the buttons were pushed out and popped back in (a visible flicker).
+            HStack(spacing: 14) {
             Button { model.toggleStar(item) } label: {
                 Image(systemName: item.meta.starred ? "star.fill" : "star")
             }
@@ -69,6 +72,9 @@ struct SessionDetailView: View {
             Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
                 .accessibilityLabel("Delete recording").help("Move to Trash")
                 .disabled(item.isLive)
+            }
+            .fixedSize()
+            .layoutPriority(1)
         }
         .buttonStyle(.borderless)
         .imageScale(.large)

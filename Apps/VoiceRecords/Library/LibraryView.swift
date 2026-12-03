@@ -5,9 +5,10 @@ import RecorderCore
 struct LibraryView: View {
     @State private var model = LibraryModel()
     @State private var player = SessionPlayer()
+    @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             List(selection: $model.selectedSession) {
                 Label("Now", systemImage: "record.circle").tag("now")
                 ForEach(model.visibleDays) { group in
@@ -42,6 +43,7 @@ struct LibraryView: View {
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
             }
             .navigationSplitViewColumnWidth(min: 240, ideal: 288, max: 360)
+            .toolbar(removing: .sidebarToggle)
         } detail: {
             if let item = model.session(model.selectedSession), item.id != model.recorder?.currentSessionID {
                 SessionDetailView(item: item, model: model, player: player)
@@ -50,8 +52,20 @@ struct LibraryView: View {
                 RecordingPanel(model: model)
             }
         }
-        // No title or search in the toolbar: nothing there can jump while the sidebar animates.
+        // No title, search or system sidebar button in the toolbar: the system button jumps between
+        // the sidebar and the window edge while the sidebar animates. Ours stays next to the
+        // window buttons.
         .toolbar(removing: .title)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    withAnimation(.smooth(duration: 0.25)) { columns = columns == .detailOnly ? .all : .detailOnly }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .help(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+            }
+        }
         .frame(minWidth: 980, minHeight: 620)
         .task {
             model.selectedSession = "now"

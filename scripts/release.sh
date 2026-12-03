@@ -5,7 +5,7 @@ xcodegen generate
 xcodebuild -project VoiceRecords.xcodeproj -scheme VoiceRecords -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath build/release \
   CODE_SIGN_STYLE=Manual 'CODE_SIGN_IDENTITY=Developer ID Application' DEVELOPMENT_TEAM=9YQSNGHYX6 \
-  ENABLE_HARDENED_RUNTIME=YES OTHER_CODE_SIGN_FLAGS=--timestamp build
+  ENABLE_HARDENED_RUNTIME=YES CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS=--timestamp build
 
 app=build/release/Build/Products/Release/VoiceRecords.app
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -14,6 +14,9 @@ for bundle in "$app" "$app/Contents/Library/LoginItems/VoiceRecordsRecorder.app"
   grep -q '^TeamIdentifier=9YQSNGHYX6$' <<<"$signature"
   grep -q '^Authority=Developer ID Application:' <<<"$signature"
   grep -q 'flags=.*runtime' <<<"$signature"
+  if codesign -d --entitlements - "$bundle" 2>/dev/null | grep -q get-task-allow; then
+    echo "error: $bundle still has get-task-allow (Apple rejects it)" >&2; exit 1
+  fi
 done
 version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
 mkdir -p dist
