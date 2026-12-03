@@ -147,13 +147,52 @@ under "VoiceRecords". Keep the keys in the recorder's Info.plist as well.
    default output device changes, the main sub-device dies (`kAudioDevicePropertyDeviceIsAlive`),
    the exclusion list changes (or update via `kAudioTapPropertyDescription`), and after wake.
    A rebuild must not close the current session — the writer just gets a short gap (< 1 s).
-8. Teardown in reverse order on stop. Every `OSStatus` is checked and logged with a readable
+8. **Sample rate (proven in Phase 0):** the tap delivers audio at the *aggregate's clock* (its main
+   sub-device), not at the rate the stream's virtual format reports. Seen: virtual format 48 kHz
+   while ~44.1k frames/s arrived; AirPods in HFP clock the tap at 24 kHz. Rule: read the
+   aggregate's `kAudioDevicePropertyActualSampleRate` (fall back to nominal) after creation, feed the
+   converter that rate, rebuild on `kAudioDevicePropertyNominalSampleRate` changes, and keep the
+   spike's 10 s `rate-check` (measured frames/s vs expected, 2 % tolerance) as a runtime guard that
+   logs and rebuilds on mismatch. Locate the tap's buffer in `inInputData` by channel layout, not by
+   assuming buffer index == stream index (port the spike's `Capture.swift` logic).
+9. **Experiment in Phase 2 (keep whichever works):** use a *fixed* clock device for the aggregate —
+   the built-in "Mac mini Speakers" output (always present, 48 kHz) — instead of the default output.
+   The global tap captures process output independent of the device, so this may (a) keep the
+   system track at 48 kHz even when AirPods drop to HFP and (b) avoid rebuilding (and the ~1 s gap)
+   on every output switch. Verify with the audio-switch tool across all outputs; if capture breaks
+   or drifts, fall back to "main sub-device = default output + rebuild on change".
+10. Teardown in reverse order on stop. Every `OSStatus` is checked and logged with a readable
    four-char code.
 
 ### 4.2 `MicCapture`
 
 - Device = system default input (`kAudioHardwarePropertyDefaultInputDevice`) or the UID chosen in
   Settings; if the chosen UID is not connected, fall back to default and report it in status.
+- **Mic selection policy (user decisions 2026-12-03).** Background: opening a Bluetooth input
+  (`kAudioDevicePropertyTransportType` = `Bluetooth` / `BluetoothLE`) forces AirPods/headsets into
+  HFP call mode (seen in Phase 0: AirPods mic at 24 kHz) and degrades what the user hears. But during
+  a call (Teams, Zoom, WhatsApp, FaceTime…) the call app has *already* switched the headset to HFP,
+  so recording it then costs nothing — and the user wants the whole call recorded (their voice from
+  the AirPods mic + the other side from the system tap).
+
+  Pick the mic in this order, re-evaluated on every change of: device list, default input, and
+  which processes are using input:
+  1. **Call in progress → record the mic the call uses.** Use `AudioProcessMonitor`: any process
+     other than our own with `kAudioProcessPropertyIsRunningInput == true`; read its
+     `kAudioProcessPropertyDevices` (input scope) to get the device it is capturing from. If that
+     device is not a virtual/aggregate device, record exactly that device (Bluetooth allowed here).
+     If the call app uses a virtual device (e.g. "Microsoft Teams Audio"), record the physical
+     system default input instead (Bluetooth allowed here too, because the call is live).
+  2. Otherwise the **system default input, unless it is Bluetooth**.
+  3. Otherwise `preferredMicUID` from Settings (default: first connected USB input, e.g.
+     "Addasound Epic serial"), else the built-in mic, else no mic + status warning.
+  - When the call app stops using input, switch back to rule 2/3 within ~2 s so the headset can
+    leave HFP. Our own use must never count as "in use" (exclude our process objects).
+  - Setting `bluetoothMic`: `.duringCallsOnly` (**default**) / `.always` / `.never`.
+  - Switching the mic device mid-session must not end the session: the mic track continues
+    (resampled to 48 kHz) with a gap < 1 s, and `meta.json` records each device used with times.
+  - System output during a call is always captured by the global tap regardless of device
+    (Teams → AirPods included), so a call = system track (other side) + mic track (user).
 - IOProc on that device, first input stream, convert to **mono Float32 48 kHz** on the writer side
   (`AVAudioConverter`), not in the callback.
 - Restart on default-input change, device removal, sample-rate change, wake.
@@ -368,6 +407,10 @@ speaker split mic=me / system=them.
 - [ ] Speak into **Addasound Epic serial** → mic file; select **iPhone 14 Pro Microphone** in
       settings → mic follows it; disconnect iPhone → falls back to default with a notice.
 - [ ] Zoom/WhatsApp call: both sides recorded, files aligned, mixed export sounds right.
+- [ ] AirPods connected, no call: music stays high quality (recorder uses Addasound, not the
+      AirPods mic). Start a **Teams call on AirPods** → mic track switches to the AirPods mic within
+      ~2 s, the other side is in the system track; hang up → mic goes back to Addasound and the
+      AirPods return to high-quality audio.
 - [ ] Library playback is **not** re-recorded into a new session.
 - [ ] Quit main app → still recording. `kill -9` recorder → back within ~5 s.
 - [ ] Log out / reboot → recording resumes at login without opening the app.
