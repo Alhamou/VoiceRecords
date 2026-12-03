@@ -26,8 +26,8 @@ struct LibraryView: View {
                                 if !item.appNames.isEmpty {
                                     HStack(spacing: 4) {
                                         ForEach(item.meta.audibleApps.prefix(3), id: \.bundleID) { app in
-                                            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
-                                                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 14, height: 14)
+                                            if let icon = AppIconCache.icon(for: app.bundleID) {
+                                                Image(nsImage: icon).resizable().frame(width: 14, height: 14)
                                             }
                                         }
                                         Text(item.appNames.joined(separator: ", ")).lineLimit(1)
@@ -42,15 +42,20 @@ struct LibraryView: View {
                 Toggle("Show all recordings", isOn: $model.showAll).controlSize(.small)
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
             }
-            .navigationSplitViewColumnWidth(min: 240, ideal: 288, max: 360)
+            .navigationSplitViewColumnWidth(288)   // fixed: rows never re-wrap while it animates
             .toolbar(removing: .sidebarToggle)
         } detail: {
+            Group {
             if let item = model.session(model.selectedSession), item.id != model.recorder?.currentSessionID {
                 SessionDetailView(item: item, model: model, player: player)
                     .onDisappear { player.stop() }
             } else {
                 RecordingPanel(model: model)
             }
+            }
+            // The minimum lives on the detail column, not on the whole window: a window minimum made
+            // the window itself grow and shrink each time the sidebar opened or closed (the judder).
+            .navigationSplitViewColumnWidth(min: 560, ideal: 700)
         }
         // No title, search or system sidebar button in the toolbar: the system button jumps between
         // the sidebar and the window edge while the sidebar animates. Ours stays next to the
@@ -59,14 +64,15 @@ struct LibraryView: View {
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
-                    withAnimation(.smooth(duration: 0.25)) { columns = columns == .detailOnly ? .all : .detailOnly }
+                    // No extra withAnimation: the split view animates itself; a second animation made it judder.
+                    columns = columns == .detailOnly ? .all : .detailOnly
                 } label: {
                     Image(systemName: "sidebar.left")
                 }
                 .help(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             }
         }
-        .frame(minWidth: 980, minHeight: 620)
+        .frame(minHeight: 620)
         .task {
             model.selectedSession = "now"
             while !Task.isCancelled {
@@ -161,3 +167,19 @@ private struct RecordingPanel: View {
     }
 }
 
+
+
+/// App icons for the sidebar rows. Looking them up on disk in `body` ran on every animation frame
+/// while the sidebar opened, which made it judder.
+@MainActor
+enum AppIconCache {
+    private static var cache: [String: NSImage?] = [:]
+    static func icon(for bundleID: String) -> NSImage? {
+        if let hit = cache[bundleID] { return hit }
+        let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        image?.size = NSSize(width: 28, height: 28)
+        cache[bundleID] = image
+        return image
+    }
+}
