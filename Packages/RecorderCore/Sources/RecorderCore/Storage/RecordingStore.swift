@@ -1,8 +1,9 @@
 import Foundation
 
-struct RecordingStore {
-    let root: URL
-    let fm = FileManager.default
+public struct RecordingStore: Sendable {
+    public let root: URL
+    var fm: FileManager { .default }
+    public init(root: URL) { self.root = root }
 
     func open(at date: Date) throws -> (URL, SessionMeta) {
         let format = DateFormatter()
@@ -19,7 +20,7 @@ struct RecordingStore {
         return (folder, meta)
     }
 
-    func save(_ meta: SessionMeta, in folder: URL) throws {
+    public func save(_ meta: SessionMeta, in folder: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(meta).write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
@@ -37,6 +38,20 @@ struct RecordingStore {
             if folder.lastPathComponent == meta.id { entries.append((folder, meta)) }
         }
         return entries
+    }
+
+    /// For the library UI: like `sessions()` but skips unreadable folders instead of failing.
+    public func browse() -> [(folder: URL, meta: SessionMeta)] {
+        guard let files = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
+        var entries: [(folder: URL, meta: SessionMeta)] = []
+        while let url = files.nextObject() as? URL {
+            guard url.lastPathComponent == "meta.json",
+                  let data = try? Data(contentsOf: url),
+                  let meta = try? JSONDecoder().decode(SessionMeta.self, from: data) else { continue }
+            let folder = url.deletingLastPathComponent()
+            if folder.lastPathComponent == meta.id { entries.append((folder, meta)) }
+        }
+        return entries.sorted { $0.meta.startedAt > $1.meta.startedAt }
     }
 
     func recover() throws {

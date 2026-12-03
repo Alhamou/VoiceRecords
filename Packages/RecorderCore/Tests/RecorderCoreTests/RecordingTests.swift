@@ -124,10 +124,16 @@ private func temp() throws -> URL {
     let manager = RetentionManager(store: store)
     try manager.run(now: now, settings: settings) { removed.append($0) }
     #expect(removed.map(\.lastPathComponent) == [meta.id])
-    settings.maxStorageGB = 0
+    settings.maxStorageGB = 1e-9   // a few bytes: everything unstarred is over the limit
     removed = []
     try manager.run(now: now, settings: settings) { removed.append($0) }
     #expect(removed.map(\.lastPathComponent) == [meta.id, recent.id])
+    // 0 means "no limit": nothing may be deleted.
+    settings.maxStorageGB = 0
+    settings.retentionDays = 0
+    removed = []
+    try manager.run(now: now, settings: settings) { removed.append($0) }
+    #expect(removed.isEmpty)
     #expect(RetentionManager.lowDisk(1_999_999_999))
 }
 

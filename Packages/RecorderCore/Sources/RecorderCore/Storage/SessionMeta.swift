@@ -1,42 +1,42 @@
 import Foundation
 
-struct SessionMeta: Codable, Equatable {
-    enum State: String, Codable { case recording, complete, interrupted }
-    struct Device: Codable, Equatable {
-        var deviceName: String
-        var deviceUID: String
-        var sampleRate: Double
+public struct SessionMeta: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable { case recording, complete, interrupted }
+    public struct Device: Codable, Equatable, Sendable {
+        public var deviceName: String
+        public var deviceUID: String
+        public var sampleRate: Double
     }
-    struct Change: Codable, Equatable {
-        var time: Date
-        var device: Device?
+    public struct Change: Codable, Equatable, Sendable {
+        public var time: Date
+        public var device: Device?
     }
-    struct Track: Codable, Equatable {
-        var file: String
-        var deviceName: String?
-        var deviceUID: String?
-        var sampleRate = 48_000
-        var channels: Int
-        var peakDb: Double?
+    public struct Track: Codable, Equatable, Sendable {
+        public var file: String
+        public var deviceName: String?
+        public var deviceUID: String?
+        public var sampleRate = 48_000
+        public var channels: Int
+        public var peakDb: Double?
     }
-    struct Part: Codable, Equatable {
-        var index: Int
-        var start: Date
-        var duration: Double
-        var system: Track
-        var mic: Track
+    public struct Part: Codable, Equatable, Sendable {
+        public var index: Int
+        public var start: Date
+        public var duration: Double
+        public var system: Track
+        public var mic: Track
     }
-    struct App: Codable, Hashable {
-        var bundleID: String
-        var name: String
+    public struct App: Codable, Hashable, Sendable {
+        public var bundleID: String
+        public var name: String
     }
-    var id: String
-    var startedAt: Date
-    var endedAt: Date?
-    var state = State.recording
-    var parts: [Part] = []
-    var micDeviceChanges: [Change] = []
-    var audibleApps: [App] = []
-    var starred = false
-    var appVersion: String
+    public var id: String
+    public var startedAt: Date
+    public var endedAt: Date?
+    public var state = State.recording
+    public var parts: [Part] = []
+    public var micDeviceChanges: [Change] = []
+    public var audibleApps: [App] = []
+    public var starred = false
+    public var appVersion: String
 }

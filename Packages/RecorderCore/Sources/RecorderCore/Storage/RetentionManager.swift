@@ -13,10 +13,13 @@ struct RetentionManager {
             items.append((folder, meta, size))
         }
         var bytes = items.reduce(Int64(0)) { $0 + $1.size }
-        let cutoff = now.addingTimeInterval(-Double(settings.retentionDays) * 86400)
+        // 0 means "no limit" for both settings (never "delete everything").
+        let cutoff = settings.retentionDays > 0 ? now.addingTimeInterval(-Double(settings.retentionDays) * 86400) : nil
+        let limit = settings.maxStorageGB > 0 ? settings.maxStorageGB * 1e9 : nil
         for item in items.sorted(by: { $0.meta.startedAt < $1.meta.startedAt }) {
-            guard !item.meta.starred, item.meta.state != .recording,
-                  item.meta.startedAt < cutoff || Double(bytes) > settings.maxStorageGB * 1e9 else { continue }
+            let tooOld = cutoff.map { item.meta.startedAt < $0 } ?? false
+            let tooBig = limit.map { Double(bytes) > $0 } ?? false
+            guard !item.meta.starred, item.meta.state != .recording, tooOld || tooBig else { continue }
             try trash(item.folder)
             bytes -= item.size
         }

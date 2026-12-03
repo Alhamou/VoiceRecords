@@ -1,0 +1,172 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SessionDetailView: View {
+    let item: SessionItem
+    let model: LibraryModel
+    @Bindable var player: SessionPlayer
+    @State private var exporting = false
+    @State private var exportMessage: String?
+    @State private var confirmDelete = false
+    @State private var scrub: Double?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                if item.isLive {
+                    Label("This session is still being recorded. It can be played when it ends.", systemImage: "record.circle")
+                        .foregroundStyle(.secondary)
+                } else {
+                    transport
+                    tracks
+                }
+                info
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task(id: item.id) {
+            if item.isLive { player.stop() } else { await player.load(item) }
+        }
+        .confirmationDialog("Move this recording to the Trash?", isPresented: $confirmDelete) {
+            Button("Move to Trash", role: .destructive) { player.stop(); model.moveToTrash(item) }
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.start.formatted(date: .complete, time: .shortened)).font(.title2.weight(.semibold))
+                Text(item.appNames.isEmpty ? "No app detected" : item.appNames.joined(separator: ", "))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button { model.toggleStar(item) } label: {
+                Image(systemName: item.meta.starred ? "star.fill" : "star")
+            }
+            .help("Starred recordings are never deleted automatically")
+            .disabled(item.isLive)
+            Button { model.showInFinder(item) } label: { Image(systemName: "folder") }
+                .help("Show in Finder")
+            Button { export() } label: { Image(systemName: "square.and.arrow.up") }
+                .help("Export mixed .m4a")
+                .disabled(item.isLive || player.duration == 0 || exporting)
+            Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
+                .help("Move to Trash")
+                .disabled(item.isLive)
+        }
+        .buttonStyle(.borderless)
+        .imageScale(.large)
+    }
+
+    private var transport: some View {
+        VStack(spacing: 10) {
+            if let error = player.loadError {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            Slider(value: Binding(get: { scrub ?? player.position },
+                                  set: { scrub = $0 }),
+                   in: 0...max(player.duration, 0.1)) { editing in
+                if !editing, let scrub { player.seek(to: scrub); self.scrub = nil }
+            }
+            HStack {
+                Text(Format.duration(scrub ?? player.position)).monospacedDigit().fixedSize()
+                Spacer()
+                Text(Format.duration(player.duration)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            }
+            .font(.caption)
+            HStack(spacing: 18) {
+                Button { player.skip(-15) } label: { Image(systemName: "gobackward.15") }
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 34))
+                }
+                .keyboardShortcut(.space, modifiers: [])
+                Button { player.skip(15) } label: { Image(systemName: "goforward.15") }
+                Picker("Speed", selection: $player.speed) {
+                    Text("1×").tag(Float(1)); Text("1.5×").tag(Float(1.5)); Text("2×").tag(Float(2))
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
+            .buttonStyle(.borderless)
+            .imageScale(.large)
+            if exporting { ProgressView("Exporting…").controlSize(.small) }
+            if let exportMessage { Text(exportMessage).font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var tracks: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            trackRow("System audio", detail: item.outputDevices.joined(separator: ", "), color: .blue,
+                     muted: $player.systemMuted, volume: $player.systemVolume)
+            trackRow("Microphone", detail: item.micDevices.joined(separator: ", "), color: .orange,
+                     muted: $player.micMuted, volume: $player.micVolume)
+        }
+    }
+
+    private func trackRow(_ title: String, detail: String, color: Color, muted: Binding<Bool>, volume: Binding<Float>) -> some View {
+        HStack(spacing: 10) {
+            Toggle(title, isOn: Binding(get: { !muted.wrappedValue }, set: { muted.wrappedValue = !$0 }))
+                .labelsHidden().toggleStyle(.switch).tint(color).controlSize(.small)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 8)
+            Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary).imageScale(.small)
+            Slider(value: volume, in: 0...1).frame(minWidth: 70, maxWidth: 120).disabled(muted.wrappedValue)
+        }
+    }
+
+    private var info: some View {
+        GroupBox {
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                row("Status", item.meta.state.rawValue.capitalized)
+                row("Length", item.isLive ? "recording…" : Format.duration(item.duration))
+                row("Parts", "\(item.meta.parts.count)")
+                row("Output", item.outputDevices.joined(separator: ", "))
+                row("Microphone", item.micDevices.joined(separator: ", "))
+                if item.meta.micDeviceChanges.count > 1 {
+                    row("Mic changes", item.meta.micDeviceChanges.map {
+                        "\($0.time.formatted(date: .omitted, time: .standard)) → \($0.device?.deviceName ?? "none")"
+                    }.joined(separator: "\n"))
+                }
+                row("Folder", item.folder.path)
+            }
+            .font(.callout)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Text(value.isEmpty ? "—" : value)
+        }
+    }
+
+    private func export() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Audio]
+        panel.nameFieldStringValue = "VoiceRecords " + item.start.formatted(.iso8601.year().month().day().dateSeparator(.dash)) +
+            " " + item.start.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) + ".m4a"
+        panel.nameFieldStringValue = panel.nameFieldStringValue.replacingOccurrences(of: ":", with: "-")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        exporting = true
+        exportMessage = nil
+        Task {
+            do {
+                try await player.exportMixed(to: url)
+                exportMessage = "Exported to \(url.lastPathComponent)"
+            } catch {
+                exportMessage = "Export failed: \(error.localizedDescription)"
+            }
+            exporting = false
+        }
+    }
+}
