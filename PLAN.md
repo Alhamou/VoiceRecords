@@ -115,6 +115,13 @@ Recorder Info.plist:
 
 Both entitlements files: `com.apple.security.device.audio-input = true`. No sandbox keys.
 
+**Proven in Phase 0:** TCC attributes the agent's requests to the *parent* app
+(`AUTHREQ_SUBJECT = de.hamou.VoiceRecords`, via `AssociatedBundleIdentifiers` / SMAppService), and
+checks the **parent's** Info.plist and entitlements. So the **main app's** Info.plist must also
+contain `NSMicrophoneUsageDescription` + `NSAudioCaptureUsageDescription`, and the main app must
+also carry `com.apple.security.device.audio-input`. The permission shows up in System Settings
+under "VoiceRecords". Keep the keys in the recorder's Info.plist as well.
+
 ## 4. Recording engine (RecorderCore)
 
 ### 4.1 `SystemAudioTap`
