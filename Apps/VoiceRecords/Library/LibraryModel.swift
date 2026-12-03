@@ -14,7 +14,23 @@ struct SessionItem: Identifiable, Equatable {
     var isLive: Bool { meta.state == .recording }
     var appNames: [String] {
         var seen = Set<String>()
-        return meta.audibleApps.map(\.name).filter { !$0.isEmpty && seen.insert($0).inserted }
+        return meta.audibleApps.map { Self.friendlyName($0) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// Audio often comes from helper processes ("Microsoft Teams ModuleHost", "Safari Graphics and
+    /// Media"); show the app people recognise instead.
+    static func friendlyName(_ app: SessionMeta.App) -> String {
+        let id = app.bundleID.lowercased()
+        if id.hasPrefix("com.apple.webkit") { return "Safari" }
+        if id.contains("systemsoundserver") || app.name == "systemsoundserverd" { return "System sounds" }
+        if id.hasPrefix("com.microsoft.teams") { return "Microsoft Teams" }
+        if id.hasPrefix("com.google.chrome") { return "Google Chrome" }
+        if id.hasPrefix("com.anthropic.claudefordesktop") { return "Claude" }
+        var name = app.name
+        for suffix in [" ModuleHost", " Graphics and Media", " Helper (Renderer)", " Helper (GPU)", " Helper (Plugin)", " Helper", " Web Content", " Networking"] {
+            if name.hasSuffix(suffix) { name = String(name.dropLast(suffix.count)) }
+        }
+        return name
     }
     var micDevices: [String] {
         var seen = Set<String>()

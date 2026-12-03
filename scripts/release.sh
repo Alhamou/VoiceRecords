@@ -20,7 +20,7 @@ mkdir -p dist
 work=$(mktemp -d dist/.release.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 ditto -c -k --keepParent "$app" "$work/submission.zip"
-xcrun notarytool submit "$work/submission.zip" --keychain-profile VoiceRecords --wait --output-format plist > "$work/result.plist"
+xcrun notarytool submit "$work/submission.zip" --keychain-profile "${NOTARY_PROFILE:-nadhif-notary}" --wait --output-format plist > "$work/result.plist"
 status=$(/usr/libexec/PlistBuddy -c 'Print status' "$work/result.plist")
 if [[ "$status" != Accepted ]]; then
   cat "$work/result.plist" >&2
@@ -30,4 +30,15 @@ xcrun stapler staple "$app"
 xcrun stapler validate "$app"
 ditto -c -k --keepParent "$app" "$work/stapled.zip"
 mv "$work/stapled.zip" "dist/VoiceRecords-$version.zip"
-echo "Packaged dist/VoiceRecords-$version.zip"
+# DMG like Nadhif: app + /Applications link, signed, notarized and stapled.
+stage="$work/dmg"; mkdir -p "$stage"
+ditto "$app" "$stage/VoiceRecords.app"
+ln -s /Applications "$stage/Applications"
+dmg="dist/VoiceRecords-$version.dmg"
+hdiutil create -volname "VoiceRecords $version" -srcfolder "$stage" -ov -format UDZO -quiet "$dmg"
+identity=$(security find-identity -v -p codesigning | grep -F "Developer ID Application" | grep 9YQSNGHYX6 | awk '{print $2}' | head -1)
+codesign --sign "$identity" --timestamp "$dmg"
+xcrun notarytool submit "$dmg" --keychain-profile "${NOTARY_PROFILE:-nadhif-notary}" --wait
+xcrun stapler staple "$dmg"
+spctl -a -t open --context context:primary-signature -vv "$dmg"
+echo "Packaged dist/VoiceRecords-$version.zip and $dmg"

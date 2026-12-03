@@ -49,7 +49,7 @@ struct LibraryView: View {
                 RecordingPanel(model: model)
             }
         }
-        .searchable(text: $model.search, placement: .toolbar, prompt: "Search recordings")
+        .searchable(text: $model.search, placement: .sidebar, prompt: "Search recordings")
         .toolbar {
             if model.recorder?.state == .recording {
                 Button { model.selectedSession = "now" } label: {
@@ -127,13 +127,7 @@ private struct RecordingPanel: View {
                 Text("Record what your Mac plays and what you say.").foregroundStyle(.secondary)
             }
             HStack(spacing: 16) {
-                Menu {
-                    Picker("Microphone", selection: Binding(get: { model.settings.micDeviceUID },
-                        set: { uid in Task { await model.setMic(uid) } })) {
-                        Text("Automatic").tag(String?.none)
-                        ForEach(model.inputs) { Text($0.name).tag(String?.some($0.uid)) }
-                    }
-                } label: { Label(status?.micDeviceName ?? model.selectedDevices.mic ?? "No microphone", systemImage: "mic") }
+                Label(status?.micDeviceName ?? model.selectedDevices.mic ?? "No microphone", systemImage: "mic")
                 Label(status?.outputDeviceName ?? model.selectedDevices.output ?? "No output", systemImage: "speaker.wave.2")
             }.fixedSize().font(.callout)
             if let message = status?.warning ?? model.recorderError { Text(message).font(.callout).foregroundStyle(.secondary) }
