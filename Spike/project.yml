@@ -43,9 +43,16 @@ targets:
           copyFiles:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
+    info:
+      path: Host/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        NSMicrophoneUsageDescription: VoiceRecords Spike records your microphone for a local capture test.
+        NSAudioCaptureUsageDescription: VoiceRecords Spike records the sound your Mac plays for a local capture test.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.hamou.VoiceRecords.Spike
+        CODE_SIGN_ENTITLEMENTS: Host/Host.entitlements
     dependencies:
       - target: VRSpikeRecorder
         embed: true

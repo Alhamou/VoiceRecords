@@ -2,6 +2,10 @@
 
 The host registers the embedded recorder through `SMAppService.agent(plistName:)`. The launch agent uses `BundleProgram`, `RunAtLoad`, and `KeepAlive`. The recorder requests microphone access and starts the tap. Prompt attribution and real audio from a launchd-started helper are the go/no-go checks. The login-item/watchdog fallback remains a decision for after those checks.
 
+## TCC attribution
+
+For the launchd agent registered through `SMAppService`, tccd identified `de.hamou.VoiceRecords.Spike.Recorder` as the requester and the host `de.hamou.VoiceRecords.Spike` as the authorization subject. It denied both requests before prompting and reported a missing audio-input entitlement and a missing audio capture usage description. Both bundles now declare `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription` and carry the signed `com.apple.security.device.audio-input` entitlement.
+
 ## Capture path
 
 The recorder translates its PID with `kAudioHardwarePropertyTranslatePIDToProcessObject` and passes that object to `CATapDescription(stereoGlobalTapButExcludeProcesses:)`. It sets a fresh UUID, a name, `isPrivate = true`, and `muteBehavior = .unmuted`. After `AudioHardwareCreateProcessTap`, it reads `kAudioTapPropertyFormat` and creates the aggregate using these keys.
