@@ -27,6 +27,7 @@ public final class RecordingEngine: @unchecked Sendable {
     private var cursor = 0, anchor = 0
     private var epoch = Date()
     private var captureIssues: [String: String] = [:]
+    private var compression: Task<Void, Never>?
     private var manual = ManualSession()
     private var boot = ""
     private struct Context: Equatable {
@@ -54,6 +55,9 @@ public final class RecordingEngine: @unchecked Sendable {
                 }
                 try store.recover(except: manual.sessionID)
                 try manual.save()
+                for entry in store.browse() where entry.meta.state == .interrupted || entry.meta.state == .needsCompression {
+                    compress(entry.folder, entry.meta)
+                }
                 maintenance()
                 resetClock()
                 let source = DispatchSource.makeTimerSource(queue: queue)
@@ -133,6 +137,7 @@ public final class RecordingEngine: @unchecked Sendable {
                 case (.recording, .stop), (.paused, .stop):
                     if running { halt() }
                     try files?.close()
+                    if let files { compress(files.folder, files.meta) }
                     files = nil
                     manual.stop()
                 default: return status
@@ -151,6 +156,16 @@ public final class RecordingEngine: @unchecked Sendable {
             lastScan = 0
             status.tapClock = settings.tapClock.rawValue
             publish()
+        }
+    }
+
+    private func compress(_ folder: URL, _ meta: SessionMeta) {
+        let previous = compression
+        let quality = settings.quality
+        compression = Task.detached(priority: .utility) { [log] in
+            await previous?.value
+            do { try await SessionCompression.finish(folder: folder, meta: meta, quality: quality) }
+            catch { log.error("Compression failed for \(meta.id): \(error.localizedDescription)") }
         }
     }
 

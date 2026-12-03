@@ -1,7 +1,7 @@
 import Foundation
 
 public struct SessionMeta: Codable, Equatable, Sendable {
-    public enum State: String, Codable, Sendable { case recording, complete, interrupted }
+    public enum State: String, Codable, Sendable { case recording, complete, interrupted, needsCompression }
     public struct Device: Codable, Equatable, Sendable {
         public var deviceName: String
         public var deviceUID: String
@@ -30,6 +30,9 @@ public struct SessionMeta: Codable, Equatable, Sendable {
         public var bundleID: String
         public var name: String
     }
+    public var finalFile: String?
+    public var finalBytes: Int64?
+    var interrupted: Bool?
     public var title: String?
     public var displayTitle: String {
         title ?? Self.defaultTitle(startedAt)

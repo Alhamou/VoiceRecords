@@ -1,6 +1,14 @@
 import Foundation
 
 public struct Settings: Codable, Equatable, Sendable {
+    public enum Quality: String, Codable, Sendable, CaseIterable {
+        case small, balanced, high
+        public var bitrate: Int {
+            switch self { case .small: 48_000; case .balanced: 64_000; case .high: 128_000 }
+        }
+        public var channels: Int { self == .high ? 2 : 1 }
+    }
+    public var quality = Quality.balanced
     public enum BluetoothMic: String, Codable, Sendable, CaseIterable { case duringCallsOnly, always, never }
     public enum TapClock: String, Codable, Sendable, CaseIterable { case builtInOutput, defaultOutput }
     public var bluetoothMic = BluetoothMic.duringCallsOnly

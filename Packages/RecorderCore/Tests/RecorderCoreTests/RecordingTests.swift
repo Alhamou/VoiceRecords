@@ -172,3 +172,32 @@ private func temp() throws -> URL {
     #expect(reopened.meta.parts.map(\.index) == [1, 3])
     #expect(reopened.duration == 0.2)
 }
+
+@Test func balancedCompression() async throws {
+    let root = try temp()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = RecordingStore(root: root)
+    let date = Date()
+    let files = try SessionFiles(store: store, settings: Settings(), date: date)
+    var seed: UInt32 = 42
+    for second in 0..<10 {
+        let mic = (0..<48_000).map { Float(sin(2 * Double.pi * 440 * Double($0) / 48_000)) * 0.25 }
+        let system = (0..<96_000).map { _ -> Float in
+            seed = seed &* 1664525 &+ 1013904223
+            return (Float(seed) / Float(UInt32.max) - 0.5) * 0.1
+        }
+        try files.write(AudioBlock(start: second * 48_000, system: system, mic: mic),
+                        at: date.addingTimeInterval(Double(second)), output: nil, input: nil, changes: [], apps: [])
+        if second == 4 { try files.roll() }
+    }
+    try files.close()
+    try await SessionCompression.finish(folder: files.folder, meta: files.meta, quality: .balanced)
+    let meta = try #require(store.browse().first?.meta)
+    let final = try AVAudioFile(forReading: files.folder.appendingPathComponent("recording.m4a"))
+    #expect(final.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC)
+    #expect(final.fileFormat.channelCount == 1 && final.fileFormat.sampleRate == 48_000)
+    #expect(abs(Double(final.length) / 48_000 - 10) <= 0.5)
+    #expect(meta.finalBytes.map { (1..<120_000).contains($0) } == true)
+    #expect(meta.state == .complete)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: files.folder.path).sorted() == ["meta.json", "recording.m4a"])
+}

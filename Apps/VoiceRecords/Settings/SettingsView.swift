@@ -107,7 +107,13 @@ private struct GeneralTab: View {
                  ? "The recorder starts at login and keeps running when this window is closed."
                  : "Nothing is recorded while this is off.")
                 .font(.caption).foregroundStyle(.secondary)
-            LabeledContent("Service", value: model.serviceStatus)
+            Picker("Quality", selection: $model.settings.quality) {
+                Text("Small (mono 48 kbps)").tag(RecorderCore.Settings.Quality.small)
+                Text("Balanced (mono 64 kbps)").tag(RecorderCore.Settings.Quality.balanced)
+                Text("High (stereo 128 kbps)").tag(RecorderCore.Settings.Quality.high)
+            }
+            Text("macOS has no MP3 encoder. AAC .m4a uses less space at comparable clarity and plays on most devices.")
+                .font(.caption).foregroundStyle(.secondary)
             Section("Privacy") {
                 Button("Microphone Settings…") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
@@ -212,12 +218,7 @@ private struct StorageTab: View {
             }
             Text("Oldest recordings move to the Trash first. Starred recordings are always kept.")
                 .font(.caption).foregroundStyle(.secondary)
-            Picker("System audio quality", selection: $model.settings.systemBitrate) {
-                Text("Small (64 kbps)").tag(64_000); Text("Good (96 kbps)").tag(96_000); Text("High (160 kbps)").tag(160_000)
-            }
-            Picker("Microphone quality", selection: $model.settings.micBitrate) {
-                Text("Small (48 kbps)").tag(48_000); Text("Good (64 kbps)").tag(64_000); Text("High (96 kbps)").tag(96_000)
-            }
+
         }
         .formStyle(.grouped)
     }

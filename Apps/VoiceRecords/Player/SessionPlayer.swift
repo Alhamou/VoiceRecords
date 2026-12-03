@@ -12,6 +12,7 @@ final class SessionPlayer {
     private(set) var position: Double = 0
     private(set) var isPlaying = false
     private(set) var loadError: String?
+    private var finalFile: URL?
     private(set) var sessionID: String?
     var systemVolume: Float = 1 { didSet { applyMix() } }
     var micVolume: Float = 1 { didSet { applyMix() } }
@@ -41,18 +42,29 @@ final class SessionPlayer {
     }
 
     func load(_ item: SessionItem) async {
-        guard item.id != sessionID || composition == nil else { return }
+        let final = item.meta.finalFile.map { item.folder.appendingPathComponent($0) }
+        guard item.id != sessionID || finalFile != final || player.currentItem == nil else { return }
         stop()
         sessionID = item.id
+        finalFile = final
         loadError = nil
         do {
+            let playerItem: AVPlayerItem
+            if let final {
+                let asset = AVURLAsset(url: final)
+                let time = try await asset.load(.duration)
+                guard !Task.isCancelled, sessionID == item.id else { return }
+                duration = time.seconds
+                playerItem = AVPlayerItem(asset: asset)
+            } else {
             let built = try await Self.build(item)
             guard sessionID == item.id else { return }
             composition = built.composition
             systemTrack = built.system
             micTrack = built.mic
             duration = built.composition.duration.seconds
-            let playerItem = AVPlayerItem(asset: built.composition)
+            playerItem = AVPlayerItem(asset: built.composition)
+            }
             player.replaceCurrentItem(with: playerItem)
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
             endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
@@ -86,6 +98,10 @@ final class SessionPlayer {
         player.pause()
         isPlaying = false
         player.replaceCurrentItem(with: nil)
+        sessionID = nil
+        finalFile = nil
+        systemTrack = nil
+        micTrack = nil
         composition = nil
         position = 0
         duration = 0
@@ -114,11 +130,16 @@ final class SessionPlayer {
 
     /// Writes the current mix (respecting mute/volume) as one AAC .m4a.
     func exportMixed(to url: URL) async throws {
-        guard let composition, let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A)
-        else { throw CocoaError(.fileWriteUnknown) }
-        session.audioMix = currentMix()
-        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-        try await session.export(to: url, as: .m4a)
+        guard let finalFile else { throw CocoaError(.fileNoSuchFile) }
+        try await Task.detached {
+            let fm = FileManager.default
+            guard finalFile.standardizedFileURL != url.standardizedFileURL else { return }
+            let tmp = url.deletingLastPathComponent().appendingPathComponent(".export-\(UUID()).m4a")
+            defer { try? fm.removeItem(at: tmp) }
+            try fm.copyItem(at: finalFile, to: tmp)
+            if fm.fileExists(atPath: url.path) { _ = try fm.replaceItemAt(url, withItemAt: tmp) }
+            else { try fm.moveItem(at: tmp, to: url) }
+        }.value
     }
 
     // MARK: building

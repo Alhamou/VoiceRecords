@@ -20,14 +20,14 @@ struct SessionDetailView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     transport
-                    tracks
+                    if item.meta.finalFile == nil { tracks }
                 }
                 info
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task(id: item.id) {
+        .task(id: item.id + item.meta.state.rawValue + (item.meta.finalFile ?? "")) {
             if item.isLive { player.stop() } else { await player.load(item) }
         }
         .confirmationDialog("Move this recording to the Trash?", isPresented: $confirmDelete) {
@@ -52,7 +52,7 @@ struct SessionDetailView: View {
                 .help("Show in Finder")
             Button { export() } label: { Image(systemName: "square.and.arrow.up") }
                 .help("Export mixed .m4a")
-                .disabled(item.isLive || player.duration == 0 || exporting)
+                .disabled(item.meta.finalFile == nil || exporting)
             Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
                 .help("Move to Trash")
                 .disabled(item.isLive)

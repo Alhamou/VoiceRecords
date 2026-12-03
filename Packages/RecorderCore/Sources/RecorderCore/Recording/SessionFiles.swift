@@ -72,7 +72,7 @@ final class SessionFiles {
     }
     func close() throws {
         try roll()
-        meta.state = .complete
+        meta.state = .needsCompression
         meta.endedAt = meta.parts.last.map { $0.start.addingTimeInterval($0.duration) } ?? meta.startedAt
         try store.save(meta, in: folder)
     }
