@@ -13,6 +13,72 @@ public enum SessionEdit {
         }
     }
 
+    public struct Preview {
+        public let composition: AVComposition
+        public let duration: Double
+        public let cut: Range<Double>
+
+        public var startTime: Double { max(0, cut.lowerBound - 3) }
+
+        /// The waveform remains in original recording time during playback.
+        public func originalTime(at time: Double) -> Double {
+            if time < cut.lowerBound || cut.lowerBound >= duration { return time }
+            return cut.upperBound + (time - cut.lowerBound)
+        }
+    }
+
+    /// Build the same edit as Remove, without encoding or writing any files.
+    public static func preview(_ selection: Range<Double>, file: URL, meta: SessionMeta) async throws -> sending Preview {
+        let edit = try await build(selection, file: file, meta: meta)
+        guard let composition = edit.composition.copy() as? AVComposition else { throw CocoaError(.fileReadUnknown) }
+        return Preview(composition: composition, duration: edit.duration, cut: edit.cut)
+    }
+
+    private struct Edit {
+        let composition: AVMutableComposition
+        let streams: [AudioRender.Stream]
+        let duration: Double
+        let cut: Range<Double>
+    }
+
+    private static func build(_ selection: Range<Double>, file: URL, meta: SessionMeta) async throws -> Edit {
+        let asset = AVURLAsset(url: file)
+        let duration = try await asset.load(.duration)
+        guard duration.seconds.isFinite, selection.lowerBound >= 0, selection.upperBound <= duration.seconds,
+              !selection.isEmpty else { throw EditError.invalidRange }
+        let start = CMTime(seconds: selection.lowerBound, preferredTimescale: 48_000)
+        let end = CMTimeMinimum(duration, CMTime(seconds: selection.upperBound, preferredTimescale: 48_000))
+        let remaining = duration - (end - start)
+        guard end > start, remaining.seconds >= 0.05 else { throw EditError.invalidRange }
+
+        let sources = try await asset.loadTracks(withMediaType: .audio)
+        guard !sources.isEmpty, sources.count == (meta.finalTracks?.count ?? 1) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let composition = AVMutableComposition()
+        var streams: [AudioRender.Stream] = []
+        for (index, source) in sources.enumerated() {
+            try Task.checkCancellation()
+            // Preserve the IDs used by the player's per-source volume and mute mix.
+            let id = source.trackID
+            guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: id),
+                  let format = try await source.load(.formatDescriptions).first?.audioStreamBasicDescription,
+                  (1...2).contains(format.mChannelsPerFrame) else { throw CocoaError(.fileReadCorruptFile) }
+            if start > .zero {
+                try track.insertTimeRange(CMTimeRange(start: .zero, end: start), of: source, at: .zero)
+            }
+            if end < duration {
+                try track.insertTimeRange(CMTimeRange(start: end, end: duration), of: source, at: start)
+            }
+            let channels = Int(format.mChannelsPerFrame)
+            let bitrate = meta.finalTracks.map { (meta.finalQuality ?? .balanced).bitrate(for: $0[index]) }
+            streams.append(.init(tracks: [track], channels: channels, bitrate: bitrate ?? (channels == 2 ? 128_000 : 64_000)))
+        }
+
+        return Edit(composition: composition, streams: streams, duration: remaining.seconds,
+                    cut: start.seconds..<end.seconds)
+    }
+
     /// Publish a verified file by switching the manifest atomically. The old file
     /// stays playable until that succeeds, including on cancellation or disk errors.
     public static func remove(_ selection: Range<Double>, from folder: URL, meta: SessionMeta,
@@ -30,41 +96,12 @@ public enum SessionEdit {
         guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
         await progress(0)
         try Task.checkCancellation()
-        let asset = AVURLAsset(url: file)
-        let duration = try await asset.load(.duration)
-        guard duration.seconds.isFinite, selection.lowerBound >= 0, selection.upperBound <= duration.seconds,
-              !selection.isEmpty else { throw EditError.invalidRange }
-        let start = CMTime(seconds: selection.lowerBound, preferredTimescale: 48_000)
-        let end = CMTimeMinimum(duration, CMTime(seconds: selection.upperBound, preferredTimescale: 48_000))
-        let remaining = duration - (end - start)
-        guard end > start, remaining.seconds >= 0.05 else { throw EditError.invalidRange }
-
-        let sources = try await asset.loadTracks(withMediaType: .audio)
-        guard !sources.isEmpty, sources.count == (meta.finalTracks?.count ?? 1) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let composition = AVMutableComposition()
-        var streams: [AudioRender.Stream] = []
-        for (index, source) in sources.enumerated() {
-            guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
-                  let format = try await source.load(.formatDescriptions).first?.audioStreamBasicDescription,
-                  (1...2).contains(format.mChannelsPerFrame) else { throw CocoaError(.fileReadCorruptFile) }
-            if start > .zero {
-                try track.insertTimeRange(CMTimeRange(start: .zero, end: start), of: source, at: .zero)
-            }
-            if end < duration {
-                try track.insertTimeRange(CMTimeRange(start: end, end: duration), of: source, at: start)
-            }
-            let channels = Int(format.mChannelsPerFrame)
-            let bitrate = meta.finalTracks.map { (meta.finalQuality ?? .balanced).bitrate(for: $0[index]) }
-            streams.append(.init(tracks: [track], channels: channels, bitrate: bitrate ?? (channels == 2 ? 128_000 : 64_000)))
-        }
-
+        let edit = try await build(selection, file: file, meta: meta)
         let edited = folder.appendingPathComponent("recording-\(UUID()).m4a")
         var published = false
         defer { if !published { try? FileManager.default.removeItem(at: edited) } }
-        try await AudioRender.render(asset: composition, streams: streams, to: edited, progress: progress)
-        try await AudioRender.verify(edited, streams: streams, expectedDuration: remaining.seconds, tolerance: 0.05)
+        try await AudioRender.render(asset: edit.composition, streams: edit.streams, to: edited, progress: progress)
+        try await AudioRender.verify(edited, streams: edit.streams, expectedDuration: edit.duration, tolerance: 0.05)
         let bytes = try edited.resourceValues(forKeys: [.fileSizeKey]).fileSize
         let length = try await AVURLAsset(url: edited).load(.duration).seconds
         try Task.checkCancellation()

@@ -218,6 +218,10 @@ struct AudioFileTests {
             #expect(try await track.load(.isEnabled))
             try await checkTrack(track, channels: index == 0 ? quality.channels : 1, duration: 10)
         }
+        let preview = try await SessionEdit.preview(4.25..<6.75, file: file, meta: meta)
+        #expect(preview.startTime == 1.25)
+        #expect(preview.originalTime(at: 4.25) == 6.75)
+        #expect(abs(preview.duration - 7.5) < 0.05)
         let bytes = try #require(meta.finalBytes)
         if quality == .balanced { #expect(bytes > 0 && bytes < 140_000) }
         #expect(meta.state == .complete)
@@ -383,6 +387,56 @@ struct AudioFileTests {
         let tail = try await Waveform.peaks(for: file, in: window)
         #expect(tail.allSatisfy { $0 < 0.01 })
         #expect(try await Waveform.peaks(for: file) == overview)
+    }
+
+    @Test func previewSplicesTracksWithoutChangingRecording() async throws {
+        let root = try temp()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = RecordingStore(root: root)
+        let (folder, meta) = try await cutFixture(store)
+        let file = folder.appendingPathComponent("recording.m4a")
+        let data = try Data(contentsOf: file)
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        let preview = try await SessionEdit.preview(1..<2, file: file, meta: meta)
+        #expect(preview.startTime == 0)
+        #expect(preview.originalTime(at: 0.99) == 0.99)
+        #expect(preview.originalTime(at: 1) == 2)
+        #expect(preview.originalTime(at: 1.5) == 2.5)
+        let duration = try await preview.composition.load(.duration)
+        #expect(abs(duration.seconds - 2) < 0.05)
+        let tracks = try await preview.composition.loadTracks(withMediaType: .audio)
+        let sources = try await AVURLAsset(url: file).loadTracks(withMediaType: .audio)
+        #expect(tracks.count == 2)
+        for (index, track) in tracks.enumerated() {
+            let id = sources[index].trackID
+            #expect(track.trackID == id)
+            // The first remaining second is system only, the second is mic only.
+            let destination = root.appendingPathComponent("audition-\(index).m4a")
+            try await AudioRender.render(asset: preview.composition,
+                                         streams: [.init(tracks: [track], channels: 1, bitrate: 64_000)],
+                                         to: destination, progress: { _ in })
+            let peaks = try await Waveform.peaks(for: destination)
+            #expect((peaks[150] > 0.1) == (index == 0))
+            #expect((peaks[450] > 0.1) == (index == 1))
+        }
+        #expect(store.browse().first?.meta == meta)
+        #expect(try Data(contentsOf: file) == data)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == before)
+    }
+
+    @Test func previewHeadAndTailOfSingleTrack() async throws {
+        let root = try temp()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (folder, meta) = try await cutFixture(RecordingStore(root: root), legacy: true)
+        let file = folder.appendingPathComponent("recording.m4a")
+        let duration = try await AVURLAsset(url: file).load(.duration).seconds
+        let head = try await SessionEdit.preview(0..<1, file: file, meta: meta)
+        #expect(head.originalTime(at: 0) == 1 && head.startTime == 0)
+        let tail = try await SessionEdit.preview(2..<duration, file: file, meta: meta)
+        #expect(tail.originalTime(at: 2) == 2 && tail.duration == 2)
+        await #expect(throws: SessionEdit.EditError.invalidRange) {
+            _ = try await SessionEdit.preview(0..<duration, file: file, meta: meta)
+        }
     }
 
     @Test func cutMiddleAndExportBothTracks() async throws {

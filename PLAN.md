@@ -241,6 +241,7 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Phase 5d added launch cleanup and Developer ID release packaging.
 - Phase 6 added selection, preview and verified removal across all tracks.
 - Phase 7 added waveform zoom, panning and 0.01-second selection adjustments.
+- Phase 8 added in-memory playback of the edited timeline before confirming removal.
 
 ## 7. Live acceptance
 

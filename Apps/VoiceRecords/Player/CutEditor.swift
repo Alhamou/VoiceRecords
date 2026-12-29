@@ -14,10 +14,24 @@ struct CutControls: View {
     private var removed: Double { range.upperBound - range.lowerBound }
     private var remaining: Double { player.duration - removed }
 
+    private var validCut: Bool { remaining >= 0.05 && removed >= 0.01 - 1e-9 }
+
     var body: some View {
         VStack(spacing: 12) {
-            Text("Drag across the waveform or move the red handles to select what to remove.")
-                .font(.callout).foregroundStyle(.secondary)
+            Group {
+                if let error = player.previewError {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                } else if let duration = player.previewDuration {
+                    Text("After cut  ·  \(Format.preciseTime(player.previewTime)) / \(Format.preciseTime(duration))")
+                        .monospacedDigit().foregroundStyle(Color.accentColor)
+                } else if player.previewingCut {
+                    Text("Preparing preview…")
+                } else {
+                    Text("Drag across the waveform or move the red handles to select what to remove.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
             HStack(spacing: 16) {
                 Stepper("Start  \(Format.preciseTime(range.lowerBound))", value: Binding(
                     get: { range.lowerBound },
@@ -27,10 +41,21 @@ struct CutControls: View {
                     get: { range.upperBound },
                     set: { player.pause(); select(range.lowerBound..<$0) }
                 ), in: min(player.duration, range.lowerBound + 0.01)...player.duration, step: step)
-                Button("Preview", systemImage: "play.fill") { player.preview(range) }
-                    .help("Play just the selected section")
             }
             .monospacedDigit().fixedSize()
+            HStack(spacing: 12) {
+                Button("Play Selection", systemImage: "play.fill") { player.preview(range) }
+                    .help("Play just the section marked for removal")
+                Button(player.previewingCut ? "Stop Preview" : "Preview After Cut",
+                       systemImage: player.previewingCut ? "stop.fill" : "scissors") {
+                    if player.previewingCut { player.pause() }
+                    else { player.previewAfterCut(range, meta: item.meta) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!validCut && !player.previewingCut)
+                .help(player.previewingCut ? "Return to the original recording" :
+                    "Play from three seconds before the cut, skipping the selection without saving")
+            }
             HStack {
                 Text("\(Format.preciseTime(removed)) selected · \(Format.preciseTime(remaining)) left")
                     .font(.callout).monospacedDigit()
@@ -38,7 +63,7 @@ struct CutControls: View {
                 Button("Cancel") { player.pause(); select(nil) }.keyboardShortcut(.cancelAction)
                 Button("Remove…", role: .destructive) { player.pause(); confirm = true }
                     .buttonStyle(.borderedProminent).tint(.red)
-                    .disabled(remaining < 0.05 || removed < 0.01 - 1e-9)
+                    .disabled(!validCut)
             }
         }
         .alert("Remove the selected section?", isPresented: $confirm) {
