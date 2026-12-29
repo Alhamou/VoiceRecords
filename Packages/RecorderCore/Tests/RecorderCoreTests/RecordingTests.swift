@@ -361,6 +361,30 @@ struct AudioFileTests {
         return (files.folder, try #require(store.browse().first?.meta))
     }
 
+    @Test func zoomReadsPreciseIntervalWithoutReplacingOverview() async throws {
+        let root = try temp()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("recording.m4a")
+        let writer = try SegmentWriter(url: file, channels: 1, bitrate: 96_000)
+        var pcm = [Float](repeating: 0, count: 48_000 * 5)
+        for i in 192_000..<192_960 { pcm[i] = sin(Float(i) * 0.1) * 0.4 }
+        try writer.write(pcm)
+        writer.close()
+        let overview = try await Waveform.peaks(for: file)
+        var window = WaveformWindow(duration: 5)
+        window.show(length: 0.25, centeredAt: 4.063)
+        let detail = try await Waveform.peaks(for: file, in: window)
+        #expect(detail.count == 1_200)
+        let first = try #require(detail.firstIndex { $0 > 0.1 })
+        let last = try #require(detail.lastIndex { $0 > 0.1 })
+        #expect(abs(window.time(at: Double(first) / 1_200) - 4) < 0.002)
+        #expect(abs(window.time(at: Double(last) / 1_200) - 4.02) < 0.002)
+        window.move(to: 4.75)
+        let tail = try await Waveform.peaks(for: file, in: window)
+        #expect(tail.allSatisfy { $0 < 0.01 })
+        #expect(try await Waveform.peaks(for: file) == overview)
+    }
+
     @Test func cutMiddleAndExportBothTracks() async throws {
         let root = try temp()
         defer { try? FileManager.default.removeItem(at: root) }

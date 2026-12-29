@@ -8,6 +8,7 @@ struct SessionDetailView: View {
     let model: LibraryModel
     @Bindable var player: SessionPlayer
     @State private var exportJob: ExportJob?
+    @State private var window = WaveformWindow(duration: 0)
     @State private var selection: Range<Double>?
     @State private var confirmDelete = false
     @State private var scrub: Double?
@@ -36,6 +37,8 @@ struct SessionDetailView: View {
             title = item.meta.displayTitle
             peaks = []
             if item.isLive { player.stop() } else { await player.load(item) }
+            guard !Task.isCancelled else { return }
+            window = WaveformWindow(duration: player.duration)
             if let name = item.meta.finalFile {
                 let result = try? await Waveform.peaks(for: item.folder.appendingPathComponent(name))
                 if !Task.isCancelled { peaks = result ?? [] }
@@ -63,9 +66,10 @@ struct SessionDetailView: View {
             Button {
                 player.pause()
                 if selection == nil {
-                    let length = min(10, player.duration / 5)
-                    let start = min(player.position, player.duration - length)
-                    selection = start..<min(player.duration, start + length)
+                    let length = min(10, window.length / 5)
+                    let position = (window.start...window.end).contains(player.position) ? player.position : window.time(at: 0.4)
+                    let start = min(position, window.end - length)
+                    selection = start..<min(window.end, start + length)
                 } else {
                     selection = nil
                 }
@@ -110,8 +114,10 @@ struct SessionDetailView: View {
             if let error = player.loadError {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
-            if !peaks.isEmpty || selection != nil {
-                RecordingWaveform(peaks: peaks, player: player, selection: $selection)
+            if let name = item.meta.finalFile, player.duration > 0, !peaks.isEmpty || selection != nil || window.isZoomed {
+                RecordingWaveform(file: item.folder.appendingPathComponent(name), peaks: peaks, player: player,
+                                  window: window, selection: $selection)
+                    .id(item.id + name)
             } else {
                 Slider(value: Binding(get: { scrub ?? player.position },
                                       set: { scrub = $0 }),
@@ -122,9 +128,16 @@ struct SessionDetailView: View {
             HStack {
                 Text(Format.duration(scrub ?? player.position)).monospacedDigit().fixedSize()
                 Spacer()
+                if item.meta.finalFile != nil, player.duration > 0.25 {
+                    WaveformZoom(window: $window, selection: selection, position: player.position)
+                    Spacer()
+                }
                 Text(Format.duration(player.duration)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
             }
             .font(.caption)
+            if window.isZoomed {
+                WaveformNavigation(window: $window)
+            }
             HStack(spacing: 18) {
                 Button { player.skip(-15) } label: { Image(systemName: "gobackward.15") }
                 Button { player.toggle() } label: {
@@ -143,7 +156,15 @@ struct SessionDetailView: View {
             if let selection {
                 Divider()
                 CutControls(item: item, model: model, player: player, range: selection,
-                            select: { self.selection = $0 })
+                            step: window.isZoomed ? 0.01 : 0.1) { next in
+                    self.selection = next
+                    if let next, window.isZoomed {
+                        let changed = next.lowerBound != selection.lowerBound ? next.lowerBound : next.upperBound
+                        if changed < window.start || changed > window.end {
+                            window.show(length: window.length, centeredAt: changed)
+                        }
+                    }
+                }
             }
         }
         .padding(14)

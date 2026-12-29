@@ -205,7 +205,7 @@ The agent stores its state, session ID, folder, pause timing and boot UUID in Ap
 
 Each session lives under ~/Music/VoiceRecords/yyyy/MM/dd by default. During recording it contains meta.json and 48 kHz mic and stereo system AAC parts. Stop writes enabled AAC-LC tracks to recording.m4a in system, microphone order and omits a source that was off throughout. Small and Balanced encode each source in mono at 32 and 48 kbps respectively. High encodes stereo system audio at 96 kbps and mono microphone audio at 64 kbps. Verification checks format, duration and readability on each track before publishing the file and deleting indexed raw parts. Failed jobs keep the source and retry on launch.
 
-The manifest retains title, time, part durations, device history, audible apps, star, final file, byte count, final quality and ordered finalTracks roles. The player caches 600 peaks from the combined audio in waveform.json. Retention and the library use the configured root.
+The manifest retains title, time, part durations, device history, audible apps, star, final file, byte count, final quality and ordered finalTracks roles. The player caches 600 peaks from the combined audio for the overview. Zoom reads 1,200 peaks from just the visible interval without replacing the overview. Retention and the library use the configured root.
 
 ### 4.7 Retention (`RetentionManager`)
 
@@ -239,6 +239,8 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Phase 5b added verified mixed AAC files and copy export.
 - Phase 5c redesigned Now, library, player and settings.
 - Phase 5d added launch cleanup and Developer ID release packaging.
+- Phase 6 added selection, preview and verified removal across all tracks.
+- Phase 7 added waveform zoom, panning and 0.01-second selection adjustments.
 
 ## 7. Live acceptance
 
