@@ -10,43 +10,47 @@ struct OnboardingView: View {
     @State private var mic: RecorderStatus.Permission = .unknown
     @State private var error: String?
 
+    private var ready: Bool { service == "enabled" && mic == .granted }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 14) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Welcome to VoiceRecords").font(.title.weight(.semibold))
-                    Text("Press Start to record what your Mac plays and what you say. Recordings stay on this Mac.")
-                        .foregroundStyle(.secondary)
+        VStack(spacing: 22) {
+            VStack(spacing: 8) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 80, height: 80)
+                Text("Welcome to VoiceRecords").font(.system(.title, design: .rounded, weight: .bold))
+                Text("Record your Mac and microphone on separate tracks.\nYour recordings stay on this Mac.")
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 16) {
+                step("waveform", color: .blue, title: "Launch recorder at login", done: service == "enabled",
+                     detail: service == "requiresApproval" ? "Allow VoiceRecords in Login Items in System Settings." :
+                        "You choose when to start and stop recording.") {
+                    Button("Turn On") { turnOn() }
+                }
+                Divider().padding(.leading, 46)
+                step("mic.fill", color: .orange, title: "Allow microphone access", done: mic == .granted,
+                     detail: mic == .denied ? "Enable VoiceRecords in Privacy & Security → Microphone." :
+                        "Capture your voice with the selected microphone.") {
+                    if mic == .denied {
+                        Button("Settings…") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                        }
+                    } else {
+                        Button("Allow") { Task { await askMic() } }.disabled(service != "enabled")
+                    }
                 }
             }
-
-            step(1, "Launch the recorder at login", done: service == "enabled") {
-                Button("Turn On") { turnOn() }
-            } detail: {
-                service == "requiresApproval" ? "Allow VoiceRecords in System Settings → Login Items." : nil
-            }
-
-            step(2, "Allow the microphone", done: mic == .granted) {
-                Button("Allow") { Task { await askMic() } }.disabled(service != "enabled")
-            } detail: {
-                mic == .denied ? "Microphone access is off. Turn it on in System Settings → Privacy & Security → Microphone." : nil
-            }
-
-            Label("macOS asks for system audio access the first time you press Start.", systemImage: "speaker.wave.2")
+            .padding(18).audioSurface()
+            Label("macOS asks for system audio access when you first press Start.", systemImage: "speaker.wave.2")
                 .font(.callout).foregroundStyle(.secondary)
-
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
-            Spacer(minLength: 0)
             HStack {
-                Text("You can change everything later in Settings.").font(.caption).foregroundStyle(.secondary)
+                Text("You can change access in Settings.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button(service == "enabled" && mic == .granted ? "Done" : "Skip for Now") { done() }
-                    .keyboardShortcut(.defaultAction)
+                Button(ready ? "Done" : "Skip for Now") { done() }
+                    .keyboardShortcut(.defaultAction).controlSize(.large)
             }
         }
-        .padding(28)
-        .frame(width: 560, height: 440)
+        .padding(28).frame(width: 556)
         .task {
             while !Task.isCancelled {
                 await refresh()
@@ -55,17 +59,25 @@ struct OnboardingView: View {
         }
     }
 
-    private func step(_ number: Int, _ title: String, done: Bool,
-                      @ViewBuilder action: () -> some View, detail: () -> String?) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle")
-                .font(.title2).foregroundStyle(done ? .green : .secondary)
-            VStack(alignment: .leading, spacing: 4) {
+    private func step(_ icon: String, color: Color, title: String, done: Bool, detail: String,
+                      @ViewBuilder action: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline)
-                if let text = detail() { Text(text).font(.caption).foregroundStyle(.secondary) }
+                Text(detail).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            if !done { action() }
+            if done {
+                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+                    .accessibilityLabel("Enabled")
+            } else {
+                action()
+            }
         }
     }
 

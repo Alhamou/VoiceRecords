@@ -82,6 +82,26 @@ enum AudioRender {
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
     }
 
+    static func verify(_ url: URL, streams: [Stream], expectedDuration: Double, tolerance: Double) async throws {
+        let result = AVURLAsset(url: url)
+        let encoded = try await result.loadTracks(withMediaType: .audio)
+        guard encoded.count == streams.count else { throw CocoaError(.fileReadCorruptFile) }
+        for (track, stream) in zip(encoded, streams) {
+            let range = try await track.load(.timeRange)
+            let formats = try await track.load(.formatDescriptions)
+            guard let format = formats.first?.audioStreamBasicDescription,
+                  format.mFormatID == kAudioFormatMPEG4AAC, format.mSampleRate == 48_000,
+                  format.mChannelsPerFrame == stream.channels, try await track.load(.isEnabled),
+                  abs(range.duration.seconds - expectedDuration) <= tolerance else { throw CocoaError(.fileReadCorruptFile) }
+            let probe = try AVAssetReader(asset: result)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+            probe.add(output)
+            guard probe.startReading(), let sample = output.copyNextSampleBuffer(), sample.numSamples > 0
+            else { throw probe.error ?? CocoaError(.fileReadCorruptFile) }
+            probe.cancelReading()
+        }
+    }
+
     /// Preserve quiet samples and smoothly approach full scale above the knee.
     private static func limit(_ sample: CMSampleBuffer) throws {
         guard let block = sample.dataBuffer else { throw CocoaError(.fileReadCorruptFile) }

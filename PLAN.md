@@ -205,7 +205,7 @@ The agent stores its state, session ID, folder, pause timing and boot UUID in Ap
 
 Each session lives under ~/Music/VoiceRecords/yyyy/MM/dd by default. During recording it contains meta.json and 48 kHz mic and stereo system AAC parts. Stop writes enabled AAC-LC tracks to recording.m4a in system, microphone order and omits a source that was off throughout. Small and Balanced encode each source in mono at 32 and 48 kbps respectively. High encodes stereo system audio at 96 kbps and mono microphone audio at 64 kbps. Verification checks format, duration and readability on each track before publishing the file and deleting indexed raw parts. Failed jobs keep the source and retry on launch.
 
-The manifest retains title, time, part durations, device history, audible apps, star, final file, byte count, final quality and ordered finalTracks roles. The player caches 600 peaks from the combined audio in waveform.json. Retention and the library use the configured root.
+The manifest retains title, time, part durations, device history, audible apps, star, final file, byte count, final quality and ordered finalTracks roles. The player caches 600 peaks from the combined audio for the overview. Zoom reads 1,200 peaks from just the visible interval without replacing the overview. Retention and the library use the configured root.
 
 ### 4.7 Retention (`RetentionManager`)
 
@@ -239,6 +239,11 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Phase 5b added verified mixed AAC files and copy export.
 - Phase 5c redesigned Now, library, player and settings.
 - Phase 5d added launch cleanup and Developer ID release packaging.
+- Phase 6 added selection, preview and verified removal across all tracks.
+- Phase 7 added waveform zoom, panning and 0.01-second selection adjustments.
+- Phase 8 added in-memory playback of the edited timeline before confirming removal.
+- Phase 9 redesigned Now, search, playback, edit controls, onboarding and settings. It added custom menu and toolbar artwork, a red recording indicator and a selectable menu bar icon.
+- Phase 10 added pointer-centered waveform zoom, horizontal panning and Smart Zoom, and prepared the 1.1 release with a distinct icon resource name.
 
 ## 7. Live acceptance
 
@@ -248,5 +253,8 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Switch output devices and test the explicit microphone override and automatic wired/Bluetooth call policy. Check sync through the switch and sleep/wake.
 - Force-quit the agent while recording and while paused. Verify same-session recovery in the respective state. Reboot while recording and verify idle startup and an interrupted library entry.
 - Listen to both sides of a call and check the mixed export at each quality setting. Test seek, speed, keyboard and VoiceOver controls, and appearance in both color schemes.
+- Check the blue, red and paused menu bar states with the window open and closed. Verify each style in Settings → Menu Bar.
+- Check search with the sidebar hidden, favorite filtering, waveform handles at the edges and playback previews at narrow window sizes.
+- With a selection active, scroll or pinch over a waveform and verify the time at the pointer stays fixed. Swipe sideways, check both endpoints, then return to the full recording using Smart Zoom. The selection times should stay unchanged.
 - Check starred retention, Show all, denied permissions, low disk behavior and a long recording across multiple rolls.
 - For release, run the documented keychain setup and release script, then verify the stapled archive on a separate Mac.

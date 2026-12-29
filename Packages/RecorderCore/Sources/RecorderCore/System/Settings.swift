@@ -12,6 +12,8 @@ public struct Settings: Codable, Equatable, Sendable {
         }
         public var channels: Int { self == .high ? 2 : 1 }
     }
+    public enum MenuBarIcon: String, Codable, CaseIterable, Sendable { case signal, microphone, disc }
+    public var menuBarIcon = MenuBarIcon.signal
     public var quality = Quality.balanced
     public enum BluetoothMic: String, Codable, Sendable, CaseIterable { case duringCallsOnly, always, never }
     public enum TapClock: String, Codable, Sendable, CaseIterable { case builtInOutput, defaultOutput }

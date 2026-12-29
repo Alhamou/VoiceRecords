@@ -392,6 +392,7 @@ public final class RecordingEngine: @unchecked Sendable {
     }
 
     private func publish() {
+        status.menuBarIcon = settings.menuBarIcon
         status.systemAudioPermission = probe.permission
         status.currentSessionID = files?.meta.id
         status.recordedDuration = files?.duration ?? 0

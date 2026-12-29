@@ -13,6 +13,7 @@ public struct RecorderStatus: Codable, Sendable {
 
     public var compression: Compression?
     public var state: State = .idle
+    public var menuBarIcon: Settings.MenuBarIcon?
     public var tapClock: String?
     public var clockDeviceName: String?
     public var micDeviceUID: String?

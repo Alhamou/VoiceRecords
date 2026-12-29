@@ -35,7 +35,7 @@ extension RecordingStore {
             }
             return meta
         }
-        guard meta.state == .recording || meta.state == .interrupted else { return meta }
+        guard meta.finalFile == nil, meta.state == .recording || meta.state == .interrupted else { return meta }
         for index in indices.subtracting(meta.parts.map(\.index)).sorted() {
             let system = String(format: "system-part-%03d.m4a", index)
             let mic = String(format: "mic-part-%03d.m4a", index)

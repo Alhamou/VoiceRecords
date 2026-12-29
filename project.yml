@@ -17,9 +17,8 @@ settings:
     ENABLE_APP_SANDBOX: NO
     INFOPLIST_FILE: Apps/$(TARGET_NAME)/Info.plist
     CODE_SIGN_ENTITLEMENTS: Apps/$(TARGET_NAME)/$(TARGET_NAME).entitlements
-    CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: "1.0"
-    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    CURRENT_PROJECT_VERSION: 3
+    MARKETING_VERSION: "1.1"
   configs:
     Debug:
       CODE_SIGN_IDENTITY: Apple Development
@@ -31,9 +30,11 @@ targets:
     platform: macOS
     sources:
       - Apps/VoiceRecordsRecorder
+      - Apps/Shared
       - Resources/Assets.xcassets
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: de.hamou.VoiceRecords.Recorder
+      ASSETCATALOG_COMPILER_APPICON_NAME: VoiceRecordsIcon
     dependencies:
       - package: RecorderCore
   VoiceRecords:
@@ -41,6 +42,7 @@ targets:
     platform: macOS
     sources:
       - Apps/VoiceRecords
+      - Apps/Shared
       - Resources/Assets.xcassets
       - path: Resources/LaunchAgents
         buildPhase:
@@ -49,6 +51,7 @@ targets:
             subpath: Contents/Library/LaunchAgents
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: de.hamou.VoiceRecords
+      ASSETCATALOG_COMPILER_APPICON_NAME: VoiceRecordsIcon
     dependencies:
       - package: RecorderCore
       - target: VoiceRecordsRecorder

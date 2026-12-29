@@ -10,6 +10,13 @@ final class SessionPlayer {
     private(set) var position: Double = 0
     private(set) var isPlaying = false
     private(set) var loadError: String?
+    private(set) var previewError: String?
+    private(set) var previewTime = 0.0
+    private var cutPreview: SessionEdit.Preview? { original?.edit }
+    private var previewTask: Task<Void, Never>?
+    private var original: (item: AVPlayerItem, position: Double, edit: SessionEdit.Preview)?
+    var previewingCut: Bool { previewTask != nil || cutPreview != nil }
+    var previewDuration: Double? { cutPreview?.duration }
     private var finalFile: URL?
     private(set) var sessionID: String?
     var systemVolume: Float = 1 { didSet { applyMix() } }
@@ -23,12 +30,15 @@ final class SessionPlayer {
     @ObservationIgnored private var micTrack: AVAssetTrack?
     @ObservationIgnored nonisolated(unsafe) private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var failureObserver: NSKeyValueObservation?
 
     init() {
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] time in
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.position = time.seconds.isFinite ? time.seconds : 0
+                let seconds = self.player.currentTime().seconds
+                guard seconds.isFinite else { return }
+                self.updatePosition(seconds)
                 self.isPlaying = self.player.rate != 0
             }
         }
@@ -71,13 +81,7 @@ final class SessionPlayer {
                 duration = built.composition.duration.seconds
                 playerItem = AVPlayerItem(asset: built.composition)
             }
-            player.replaceCurrentItem(with: playerItem)
-            if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-            endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
-                                                                 object: playerItem, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.isPlaying = false }
-            }
-            applyMix()
+            install(playerItem)
         } catch {
             guard !Task.isCancelled, sessionID == item.id else { return }
             loadError = "Could not open this recording: \(error.localizedDescription)"
@@ -85,25 +89,121 @@ final class SessionPlayer {
         }
     }
 
+    private func install(_ item: AVPlayerItem) {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        failureObserver = nil
+        player.replaceCurrentItem(with: item)
+        applyMix()
+        let itemID = ObjectIdentifier(item)
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
+                                                             object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let current = self.player.currentItem, ObjectIdentifier(current) == itemID else { return }
+                self.isPlaying = false
+                if self.cutPreview != nil { self.pause() }
+            }
+        }
+    }
+
+    func previewAfterCut(_ selection: Range<Double>, meta: SessionMeta) {
+        pause()
+        guard let file = finalFile, let source = player.currentItem, sessionID == meta.id else { return }
+        let savedPosition = position
+        previewTask = Task { [weak self] in
+            do {
+                let edit = try await SessionEdit.preview(selection, file: file, meta: meta)
+                guard let self, !Task.isCancelled, self.player.currentItem === source else { return }
+                self.previewTask = nil
+                self.original = (source, savedPosition, edit)
+                let item = AVPlayerItem(asset: edit.composition)
+                self.install(item)
+                self.failureObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+                    guard item.status == .failed else { return }
+                    Task { @MainActor [weak self, weak item] in
+                        guard let self, let item, self.player.currentItem === item else { return }
+                        self.pause()
+                        self.previewError = item.error?.localizedDescription ?? "Could not play the preview."
+                    }
+                }
+                self.seekPlayback(to: edit.startTime)
+                self.player.rate = self.speed
+                self.isPlaying = true
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.previewTask = nil
+                self.previewError = error.localizedDescription
+            }
+        }
+    }
+
+    // Editing or ending the audition always returns to the original timeline.
+    func pause() {
+        previewTask?.cancel()
+        previewTask = nil
+        previewError = nil
+        player.pause()
+        isPlaying = false
+        if let original {
+            self.original = nil
+            install(original.item)
+            seekPlayback(to: original.position)
+        }
+        player.currentItem?.forwardPlaybackEndTime = .invalid
+    }
+
+    func preview(_ selection: Range<Double>) {
+        pause()
+        seek(to: selection.lowerBound)
+        player.currentItem?.forwardPlaybackEndTime = CMTime(seconds: selection.upperBound, preferredTimescale: 48_000)
+        player.rate = speed
+        isPlaying = true
+    }
+
     func toggle() {
         guard player.currentItem != nil else { return }
-        if player.rate != 0 { player.pause(); isPlaying = false; return }
-        if duration > 0, position >= duration - 0.05 { seek(to: 0) }
+        if previewTask != nil { pause(); return }
+        if player.rate != 0 {
+            if cutPreview != nil { player.pause(); isPlaying = false } else { pause() }
+            return
+        }
+        player.currentItem?.forwardPlaybackEndTime = .invalid
+        if cutPreview == nil, duration > 0, position >= duration - 0.05 { seek(to: 0) }
         player.rate = speed
         isPlaying = true
     }
 
     func seek(to seconds: Double) {
-        let t = max(0, min(duration, seconds))
-        position = t
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        if previewingCut { pause() }
+        seekPlayback(to: seconds)
     }
 
-    func skip(_ delta: Double) { seek(to: position + delta) }
+    private func updatePosition(_ seconds: Double) {
+        if let cutPreview {
+            previewTime = seconds
+            position = cutPreview.originalTime(at: seconds)
+        } else {
+            position = seconds
+        }
+    }
+
+    private func seekPlayback(to seconds: Double) {
+        player.currentItem?.forwardPlaybackEndTime = .invalid
+        let t = max(0, min(previewDuration ?? duration, seconds))
+        updatePosition(t)
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 48_000), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func skip(_ delta: Double) {
+        if cutPreview != nil { seekPlayback(to: previewTime + delta) }
+        else { seek(to: position + delta) }
+    }
 
     func stop() {
-        player.pause()
-        isPlaying = false
+        original = nil
+        pause()
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        failureObserver = nil
         player.replaceCurrentItem(with: nil)
         sessionID = nil
         finalFile = nil

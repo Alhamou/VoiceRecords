@@ -10,7 +10,7 @@ struct SessionItem: Identifiable, Equatable {
 
     var bytes: Int64 = 0
     var start: Date { meta.startedAt }
-    var duration: TimeInterval { meta.parts.reduce(0) { $0 + $1.duration } }
+    var duration: TimeInterval { meta.playbackDuration }
     var isLive: Bool { meta.state == .recording }
     var appNames: [String] {
         var seen = Set<String>()
@@ -32,6 +32,8 @@ struct SessionItem: Identifiable, Equatable {
         }
         return name
     }
+    var fileSize: String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+
     var micDevices: [String] {
         var seen = Set<String>()
         return meta.parts.compactMap(\.mic.deviceName).filter { seen.insert($0).inserted }
@@ -55,6 +57,7 @@ final class LibraryModel {
     private(set) var recorder: RecorderStatus?
     private(set) var recorderError: String?
     var search = ""
+    var starredOnly = false
     var selectedSession: String?
     var selectedDevices: (mic: String?, output: String?) = (nil, nil)
     private var all: [SessionItem] = []
@@ -64,7 +67,7 @@ final class LibraryModel {
         let query = search.trimmingCharacters(in: .whitespaces)
         return days.compactMap { group in
             let matches = group.sessions.filter { item in
-                item.duration > 0 && (query.isEmpty ||
+                item.duration > 0 && (!starredOnly || item.meta.starred) && (query.isEmpty ||
                 ([item.meta.displayTitle, item.start.formatted()] + item.appNames).contains { $0.localizedCaseInsensitiveContains(query) })
             }
             return matches.isEmpty ? nil : DayGroup(day: group.day, sessions: matches)
@@ -129,17 +132,6 @@ final class LibraryModel {
         } catch { recorderError = error.localizedDescription }
     }
 
-    func setMic(_ uid: String?) async {
-        var next = (try? RecorderCore.Settings.load()) ?? RecorderCore.Settings()
-        next.micDeviceUID = uid
-        do {
-            try next.save()
-            settings = next
-            try await RecorderClient.reloadSettings()
-        } catch { recorderError = error.localizedDescription }
-        await refreshRecorder()
-    }
-
     func refreshInputs() {
         inputs = AudioDevices.inputs().filter { !$0.isVirtual }
         selectedDevices = AudioDevices.selection(settings: settings)
@@ -163,7 +155,7 @@ final class LibraryModel {
         guard !item.isLive else { return }
         do {
             try FileManager.default.trashItem(at: item.folder, resultingItemURL: nil)
-            if selectedSession == item.id { selectedSession = nil }
+            if selectedSession == item.id { selectedSession = "now" }
             all.removeAll { $0.id == item.id }
             days = days.compactMap { group in
                 let rest = group.sessions.filter { $0.id != item.id }
