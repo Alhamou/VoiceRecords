@@ -8,6 +8,8 @@ The agent starts idle at login. It can resume an open recording after a same-boo
 
 Select a recording to play it, drag across its waveform, edit its title, or adjust each track’s volume and on/off switch. The export menu saves both sources mixed together or either source alone. Older mixed recordings still play and export. Star recordings to protect them from automatic retention. The default library is in `~/Music/VoiceRecords`. Settings controls the folder, retention, excluded apps, microphone selection, and final quality. All tracks use 48 kHz. Balanced uses 48 kbps per mono track (about 43 MB per hour for both). Small uses 32 kbps per mono track. High uses 96 kbps stereo for system audio and 64 kbps mono for the microphone. Exports use one 64 kbps mono AAC track, or 128 kbps stereo for High recordings.
 
+To remove a section from a finished recording, click the scissors beside the star. Drag across the waveform or adjust the red handles. Use the Start and End steppers for fine adjustments and Preview to hear the selection. Choose Remove and confirm to cut that interval from every track, including muted tracks. VoiceRecords verifies the new AAC file before switching the library entry to it and moving the previous audio file to the Trash. Cancel leaves the original unchanged.
+
 While recording, the agent saves separate mic and system parts. It keeps recoverable raw files until it verifies each final track. If compression fails, the player can use the raw parts and the agent retries on its next launch.
 
 ## Build and test

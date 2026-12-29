@@ -48,23 +48,7 @@ enum SessionCompression {
                                bitrate: quality.bitrate(for: source))
         }
         try await AudioRender.render(asset: composition, streams: streams, to: temp, progress: progress)
-        let result = AVURLAsset(url: temp)
-        let encoded = try await result.loadTracks(withMediaType: .audio)
-        guard encoded.count == streams.count else { throw CocoaError(.fileReadCorruptFile) }
-        for (track, stream) in zip(encoded, streams) {
-            let range = try await track.load(.timeRange)
-            let formats = try await track.load(.formatDescriptions)
-            guard let format = formats.first?.audioStreamBasicDescription,
-                  format.mFormatID == kAudioFormatMPEG4AAC, format.mSampleRate == 48_000,
-                  format.mChannelsPerFrame == stream.channels, try await track.load(.isEnabled),
-                  abs(range.duration.seconds - cursor.seconds) <= 0.5 else { throw CocoaError(.fileReadCorruptFile) }
-            let probe = try AVAssetReader(asset: result)
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
-            probe.add(output)
-            guard probe.startReading(), let sample = output.copyNextSampleBuffer(), sample.numSamples > 0
-            else { throw probe.error ?? CocoaError(.fileReadCorruptFile) }
-            probe.cancelReading()
-        }
+        try await AudioRender.verify(temp, streams: streams, expectedDuration: cursor.seconds, tolerance: 0.5)
         let final = folder.appendingPathComponent("recording.m4a")
         if fm.fileExists(atPath: final.path) { _ = try fm.replaceItemAt(final, withItemAt: temp) }
         else { try fm.moveItem(at: temp, to: final) }

@@ -10,7 +10,7 @@ struct SessionItem: Identifiable, Equatable {
 
     var bytes: Int64 = 0
     var start: Date { meta.startedAt }
-    var duration: TimeInterval { meta.parts.reduce(0) { $0 + $1.duration } }
+    var duration: TimeInterval { meta.playbackDuration }
     var isLive: Bool { meta.state == .recording }
     var appNames: [String] {
         var seen = Set<String>()

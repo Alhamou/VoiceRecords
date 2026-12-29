@@ -1,8 +1,13 @@
 import AVFoundation
 
 public enum Waveform {
+    static func cacheURL(for file: URL) -> URL {
+        let name = file.lastPathComponent == "recording.m4a" ? "waveform.json" : file.lastPathComponent + ".waveform.json"
+        return file.deletingLastPathComponent().appendingPathComponent(name)
+    }
+
     public static func peaks(for file: URL) async throws -> [Float] {
-        let cache = file.deletingLastPathComponent().appendingPathComponent("waveform.json")
+        let cache = cacheURL(for: file)
         if let data = try? Data(contentsOf: cache), let peaks = try? JSONDecoder().decode([Float].self, from: data),
            peaks.count == 600 { return peaks }
         let asset = AVURLAsset(url: file)

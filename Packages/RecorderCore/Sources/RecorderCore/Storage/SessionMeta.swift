@@ -36,6 +36,11 @@ public struct SessionMeta: Codable, Equatable, Sendable {
     public var finalTracks: [Source]?
     public var finalQuality: Settings.Quality?
     public var finalBytes: Int64?
+    // Parts describe the original capture, including devices and pauses.
+    var editedDuration: TimeInterval?
+    public var playbackDuration: TimeInterval {
+        editedDuration ?? parts.reduce(0) { $0 + $1.duration }
+    }
     var interrupted: Bool?
     public var title: String?
     public var displayTitle: String {

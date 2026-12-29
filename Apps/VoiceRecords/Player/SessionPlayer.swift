@@ -85,18 +85,34 @@ final class SessionPlayer {
         }
     }
 
+    func pause() {
+        player.pause()
+        player.currentItem?.forwardPlaybackEndTime = .invalid
+        isPlaying = false
+    }
+
+    func preview(_ selection: Range<Double>) {
+        pause()
+        seek(to: selection.lowerBound)
+        player.currentItem?.forwardPlaybackEndTime = CMTime(seconds: selection.upperBound, preferredTimescale: 48_000)
+        player.rate = speed
+        isPlaying = true
+    }
+
     func toggle() {
         guard player.currentItem != nil else { return }
-        if player.rate != 0 { player.pause(); isPlaying = false; return }
+        if player.rate != 0 { pause(); return }
+        player.currentItem?.forwardPlaybackEndTime = .invalid
         if duration > 0, position >= duration - 0.05 { seek(to: 0) }
         player.rate = speed
         isPlaying = true
     }
 
     func seek(to seconds: Double) {
+        player.currentItem?.forwardPlaybackEndTime = .invalid
         let t = max(0, min(duration, seconds))
         position = t
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 48_000), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func skip(_ delta: Double) { seek(to: position + delta) }

@@ -8,6 +8,7 @@ struct SessionDetailView: View {
     let model: LibraryModel
     @Bindable var player: SessionPlayer
     @State private var exportJob: ExportJob?
+    @State private var selection: Range<Double>?
     @State private var confirmDelete = false
     @State private var scrub: Double?
     @State private var title = ""
@@ -31,6 +32,7 @@ struct SessionDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task(id: item.id + item.meta.state.rawValue + (item.meta.finalFile ?? "")) {
+            selection = nil
             title = item.meta.displayTitle
             peaks = []
             if item.isLive { player.stop() } else { await player.load(item) }
@@ -58,6 +60,21 @@ struct SessionDetailView: View {
             // Fixed-size action group: while the sidebar opens the detail column narrows for a moment,
             // and without this the buttons were pushed out and popped back in (a visible flicker).
             HStack(spacing: 14) {
+            Button {
+                player.pause()
+                if selection == nil {
+                    let length = min(10, player.duration / 5)
+                    let start = min(player.position, player.duration - length)
+                    selection = start..<min(player.duration, start + length)
+                } else {
+                    selection = nil
+                }
+            } label: {
+                Image(systemName: "scissors").foregroundStyle(selection == nil ? Color.secondary : Color.accentColor)
+            }
+            .accessibilityLabel(selection == nil ? "Remove a section" : "Cancel editing")
+            .help(selection == nil ? "Remove a section of this recording" : "Cancel editing")
+            .disabled(item.meta.finalFile == nil || player.sessionID != item.id || player.duration < 0.1)
             Button { model.toggleStar(item) } label: {
                 Image(systemName: item.meta.starred ? "star.fill" : "star")
             }
@@ -76,10 +93,10 @@ struct SessionDetailView: View {
                 }
             } label: { Image(systemName: "square.and.arrow.up") }
                 .accessibilityLabel("Export recording").help("Export…")
-                .disabled(item.meta.finalFile == nil || exportJob != nil)
+                .disabled(item.meta.finalFile == nil || exportJob != nil || selection != nil)
             Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
                 .accessibilityLabel("Delete recording").help("Move to Trash")
-                .disabled(item.isLive)
+                .disabled(item.isLive || selection != nil)
             }
             .fixedSize()
             .layoutPriority(1)
@@ -93,32 +110,14 @@ struct SessionDetailView: View {
             if let error = player.loadError {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
-            if !peaks.isEmpty {
-                GeometryReader { geometry in
-                    Canvas { context, size in
-                        let maximum = max(peaks.max() ?? 1, 0.001)
-                        let step = size.width / CGFloat(peaks.count)
-                        for (i, peak) in peaks.enumerated() {
-                            let h = max(1, CGFloat(peak / maximum) * size.height * 0.9)
-                            let rect = CGRect(x: CGFloat(i) * step, y: (size.height - h) / 2,
-                                              width: max(1, step * 0.8), height: h)
-                            context.fill(Path(rect), with: .color(Double(i) / Double(peaks.count) <= player.position / max(0.01, player.duration) ? .accentColor : .secondary))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { event in
-                        player.seek(to: event.location.x / max(1, geometry.size.width) * player.duration)
-                    })
-                }
-                .frame(height: 96).accessibilityElement().accessibilityLabel("Recording waveform")
-                .accessibilityValue(Format.duration(player.position))
-                .accessibilityAdjustableAction { direction in player.skip(direction == .increment ? 15 : -15) }
+            if !peaks.isEmpty || selection != nil {
+                RecordingWaveform(peaks: peaks, player: player, selection: $selection)
             } else {
-            Slider(value: Binding(get: { scrub ?? player.position },
-                                  set: { scrub = $0 }),
-                   in: 0...max(player.duration, 0.1)) { editing in
-                if !editing, let scrub { player.seek(to: scrub); self.scrub = nil }
-            }
+                Slider(value: Binding(get: { scrub ?? player.position },
+                                      set: { scrub = $0 }),
+                       in: 0...max(player.duration, 0.1)) { editing in
+                    if !editing, let scrub { player.seek(to: scrub); self.scrub = nil }
+                }
             }
             HStack {
                 Text(Format.duration(scrub ?? player.position)).monospacedDigit().fixedSize()
@@ -141,6 +140,11 @@ struct SessionDetailView: View {
             }
             .buttonStyle(.borderless)
             .imageScale(.large)
+            if let selection {
+                Divider()
+                CutControls(item: item, model: model, player: player, range: selection,
+                            select: { self.selection = $0 })
+            }
         }
         .padding(14)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
