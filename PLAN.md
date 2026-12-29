@@ -243,6 +243,7 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Phase 7 added waveform zoom, panning and 0.01-second selection adjustments.
 - Phase 8 added in-memory playback of the edited timeline before confirming removal.
 - Phase 9 redesigned Now, search, playback, edit controls, onboarding and settings. It added custom menu and toolbar artwork, a red recording indicator and a selectable menu bar icon.
+- Phase 10 added pointer-centered waveform zoom, horizontal panning and Smart Zoom, and prepared the 1.1 release with a distinct icon resource name.
 
 ## 7. Live acceptance
 
@@ -254,5 +255,6 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Listen to both sides of a call and check the mixed export at each quality setting. Test seek, speed, keyboard and VoiceOver controls, and appearance in both color schemes.
 - Check the blue, red and paused menu bar states with the window open and closed. Verify each style in Settings → Menu Bar.
 - Check search with the sidebar hidden, favorite filtering, waveform handles at the edges and playback previews at narrow window sizes.
+- With a selection active, scroll or pinch over a waveform and verify the time at the pointer stays fixed. Swipe sideways, check both endpoints, then return to the full recording using Smart Zoom. The selection times should stay unchanged.
 - Check starred retention, Show all, denied permissions, low disk behavior and a long recording across multiple rolls.
 - For release, run the documented keychain setup and release script, then verify the stapled archive on a separate Mac.

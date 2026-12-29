@@ -24,7 +24,7 @@ struct PlaybackPanel: View {
             }
             if let name = item.meta.finalFile, player.duration > 0, !peaks.isEmpty || selection != nil || window.isZoomed {
                 RecordingWaveform(file: item.folder.appendingPathComponent(name), peaks: peaks, player: player,
-                                  window: window, selection: $selection)
+                                  window: $window, selection: $selection)
                     .id(item.id + name)
             } else {
                 Slider(value: Binding(get: { scrub ?? player.position }, set: { scrub = $0 }),

@@ -27,9 +27,24 @@ public struct WaveformWindow: Equatable, Sendable {
         start = min(duration - length, max(0, seconds))
     }
 
+    /// Move by a fraction of the visible interval at the current zoom level.
+    public mutating func pan(by fraction: Double) {
+        guard fraction.isFinite else { return }
+        move(to: start + fraction * length)
+    }
+
     public mutating func show(length requested: Double, centeredAt center: Double) {
         length = min(duration, max(0.25, requested))
         move(to: center - length / 2)
+    }
+
+    /// Keep the time beneath a pointer fixed in the view until an edge of the file is reached.
+    public mutating func zoom(by factor: Double, at fraction: Double) {
+        guard factor.isFinite, factor > 0, fraction.isFinite else { return }
+        let anchor = min(1, max(0, fraction))
+        let oldLength = length
+        length = min(duration, max(0.25, length / factor))
+        move(to: start + (oldLength - length) * anchor)
     }
 
     public mutating func fit(_ selection: Range<Double>) {

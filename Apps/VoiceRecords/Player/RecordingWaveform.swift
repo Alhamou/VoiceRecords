@@ -5,7 +5,7 @@ struct RecordingWaveform: View {
     let file: URL
     let peaks: [Float]
     let player: SessionPlayer
-    let window: WaveformWindow
+    @Binding var window: WaveformWindow
     @Binding var selection: Range<Double>?
     @State private var anchor: Double?
 
@@ -72,6 +72,9 @@ struct RecordingWaveform: View {
                 }
                 anchor = nil
             })
+            .overlay {
+                WaveformGestures(timeline: $window).padding(.horizontal, inset)
+            }
         }
         .frame(height: selection == nil ? 158 : 100)
         .overlay(alignment: .topTrailing) {
@@ -100,6 +103,7 @@ struct RecordingWaveform: View {
         }
         .accessibilityElement().accessibilityLabel("Recording waveform")
         .accessibilityValue(Format.duration(player.position))
+        .help("Scroll up or down or pinch to zoom here. Swipe sideways to pan. Smart Zoom toggles the full recording.")
         .accessibilityAdjustableAction { direction in player.skip(direction == .increment ? 15 : -15) }
     }
 

@@ -1,6 +1,6 @@
 # VoiceRecords app icon
 
-**Signal** is the current Dock icon. The selected red tile has five white capsules with a separated dot above the fourth. [AppIcon-master.png](AppIcon-master.png) is the 1024 px master. The app and the agent both use [the production catalog](../../Resources/Assets.xcassets/AppIcon.appiconset). The icon concepts were rendered with the built-in image generation tool using [these prompts](prompts.txt). The third was selected.
+**Signal** is the current Dock icon. The selected red tile has five white capsules with a separated dot above the fourth. [AppIcon-master.png](AppIcon-master.png) is the 1024 px master. The app and the agent both use [the production catalog](../../Resources/Assets.xcassets/VoiceRecordsIcon.appiconset). The icon concepts were rendered with the built-in image generation tool using [these prompts](prompts.txt). The third was selected.
 
 [RecorderIcon.swift](../../Apps/Shared/RecorderIcon.swift) draws the small non-template status, menu and toolbar symbols with Core Graphics. [The menu bar preview](MenuBar.png) shows Signal, Microphone and Disc from top to bottom in the three main states.
 
