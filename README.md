@@ -4,6 +4,10 @@
 <p align="center">Record your Mac and microphone on separate tracks. Preview cuts before saving them.</p>
 <p align="center"><a href="https://github.com/Alhamou/VoiceRecords/releases/latest"><b>Download for macOS</b></a> · <a href="LICENSE">MIT license</a></p>
 
+![The VoiceRecords library with a sample podcast waveform and two volume sliders](docs/screenshots/library.png)
+
+*All screenshots use a demo library and simulated recording data.*
+
 ## Install
 
 VoiceRecords runs on macOS 15 or later on Apple silicon and Intel Macs. Open the [latest disk image](https://github.com/Alhamou/VoiceRecords/releases/latest) and drag VoiceRecords into Applications. If you are updating, finish any recording and quit the app first.
@@ -18,6 +22,8 @@ The agent starts idle at login. It can resume an open recording after a same-boo
 
 The menu bar icon is blue while idle, red while recording and amber with pause bars when paused. In **Settings → Menu Bar**, choose Signal, Microphone or Disc. The Dock icon stays red. In Now, choose a microphone below the timer. Press **⌘R** to start, **Space** to pause or resume, and **⇧⌘R** to stop and save.
 
+![VoiceRecords showing the timer, Pause and Stop buttons and two input meters](docs/screenshots/recording.png)
+
 ## Library and storage
 
 Press **⌘F** to find recordings by title, date, time or app. The star at the bottom of the sidebar filters the list to favorites. The star in the top toolbar changes the selected recording’s favorite status. Click the information button to see the full recording details. Press **Space** to play or pause a selected recording. The speed menu on the right offers 1×, 1.5× and 2× playback.
@@ -25,6 +31,10 @@ Press **⌘F** to find recordings by title, date, time or app. The star at the b
 Select a recording to play it, drag across its waveform, edit its title, or adjust each track’s volume and on/off switch. The export menu saves both sources mixed together or either source alone. Older mixed recordings still play and export. Star recordings to protect them from automatic retention. The default library is in `~/Music/VoiceRecords`. Settings controls the folder, retention, excluded apps, microphone selection, and final quality. All tracks use 48 kHz. Balanced uses 48 kbps per mono track (about 43 MB per hour for both). Small uses 32 kbps per mono track. High uses 96 kbps stereo for system audio and 64 kbps mono for the microphone. Exports use one 64 kbps mono AAC track, or 128 kbps stereo for High recordings.
 
 ## Edit a recording
+
+![A red selection on the waveform at 4× zoom, with Preview After Cut below it](docs/screenshots/editor.png)
+
+Preview After Cut skips the 6.48 seconds marked in red.
 
 1. Choose **Edit** in the toolbar or press **⌘E**. Drag across the waveform or adjust the red handles. **Play Selection** plays only the marked section.
 2. Scroll vertically with a mouse or pinch on a trackpad to zoom around the pointer. Swipe horizontally to pan while keeping the selection fixed. **Zoom to Selection** shows both edges. While zoomed in, Start and End adjust in 0.01-second steps.
