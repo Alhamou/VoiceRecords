@@ -10,7 +10,7 @@ final class SettingsModel {
         didSet { if settings != oldValue { schedule() } }
     }
     private(set) var serviceStatus = Agent.status
-    private(set) var inputs: [AudioDeviceInfo] = AudioDevices.inputs()
+    private(set) var inputs: [AudioDeviceInfo] = []
     private(set) var storageUsed: Int64?
     private(set) var message: String?
     private var pending: Task<Void, Never>?
@@ -79,22 +79,33 @@ final class SettingsModel {
 }
 
 struct SettingsView: View {
-    @State private var model = SettingsModel()
+    @Bindable var model: SettingsModel
 
     var body: some View {
         TabView {
-            GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }
-            SourcesTab(model: model).tabItem { Label("Microphone", systemImage: "mic") }
-            Form { ExcludedApps(ids: $model.settings.excludedBundleIDs) }.formStyle(.grouped)
-                .tabItem { Label("Excluded apps", systemImage: "app.badge") }
-            StorageTab(model: model).tabItem { Label("Storage", systemImage: "internaldrive") }
+            Tab { GeneralTab(model: model) } label: {
+                Label { Text("General") } icon: { RecorderIcon.settings.glyph }
+            }
+            Tab { MenuBarTab(selection: $model.settings.menuBarIcon) } label: {
+                Label { Text("Menu Bar") } icon: { RecorderIcon.status(model.settings.menuBarIcon, .idle).glyph }
+            }
+            Tab { SourcesTab(model: model) } label: {
+                Label { Text("Microphone") } icon: { RecorderIcon.mic.glyph }
+            }
+            Tab { ExcludedApps(ids: $model.settings.excludedBundleIDs) } label: {
+                Label { Text("Excluded Apps") } icon: { RecorderIcon.excludedApps.glyph }
+            }
+            Tab { StorageTab(model: model) } label: {
+                Label { Text("Storage") } icon: { RecorderIcon.storage.glyph }
+            }
         }
-        .frame(width: 560)
-        .padding(20)
+        .formStyle(.grouped)
+        .frame(width: 560, height: 420)
         .onAppear { model.refresh() }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom) {
             if let message = model.message {
-                Text(message).font(.caption).foregroundStyle(.red).padding(.bottom, 4)
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red).font(.callout).padding(12)
             }
         }
     }
@@ -102,61 +113,158 @@ struct SettingsView: View {
 
 private struct GeneralTab: View {
     @Bindable var model: SettingsModel
+
     var body: some View {
         Form {
-            Toggle("Launch recorder at login", isOn: $model.recordingOn)
-            Text(model.recordingOn
-                 ? "The recorder starts at login and keeps running when this window is closed."
-                 : "Nothing is recorded while this is off.")
-                .font(.caption).foregroundStyle(.secondary)
-            Picker("Quality", selection: $model.settings.quality) {
-                Text("Small (32 kbps per track)").tag(RecorderCore.Settings.Quality.small)
-                Text("Balanced (48 kbps per track)").tag(RecorderCore.Settings.Quality.balanced)
-                Text("High (96 kbps stereo system, 64 kbps mono mic)").tag(RecorderCore.Settings.Quality.high)
+            Section {
+                Toggle(isOn: $model.recordingOn) {
+                    HStack(spacing: 12) {
+                        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 42, height: 42)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Launch recorder at login").font(.headline)
+                            Text("Recording starts only when you press Start.").font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
-            Text("macOS has no MP3 encoder. AAC .m4a uses less space at comparable clarity and plays on most devices.")
-                .font(.caption).foregroundStyle(.secondary)
+            Section("Audio quality") {
+                Picker("Audio quality", selection: $model.settings.quality) {
+                    Text("Small").tag(RecorderCore.Settings.Quality.small)
+                    Text("Balanced").tag(RecorderCore.Settings.Quality.balanced)
+                    Text("High").tag(RecorderCore.Settings.Quality.high)
+                }
+                .labelsHidden().pickerStyle(.segmented)
+                Text(qualityDescription).font(.callout).foregroundStyle(.secondary)
+            }
             Section("Privacy") {
-                Button("Microphone Settings…") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-                }
-                Button("System Audio Recording Settings…") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
-                }
-                Text("Recordings never leave this Mac.").font(.caption).foregroundStyle(.secondary)
+                privacy(.system, pane: "Privacy_AudioCapture")
+                privacy(.mic, pane: "Privacy_Microphone")
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private var qualityDescription: String {
+        switch model.settings.quality {
+        case .small: "AAC · 32 kbps per mono track"
+        case .balanced: "AAC · 48 kbps per mono track"
+        case .high: "AAC · 96 kbps stereo system audio, 64 kbps mono microphone"
+        }
+    }
+
+    private func privacy(_ source: SessionMeta.Source, pane: String) -> some View {
+        HStack(spacing: 10) {
+            TrackBadge(source: source)
+            Text(source.label)
+            Spacer()
+            Button("Open Settings…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .accessibilityLabel("Open \(source.label) privacy settings")
+        }
+    }
+}
+
+private struct MenuBarTab: View {
+    @Binding var selection: RecorderCore.Settings.MenuBarIcon
+    private let states: [RecorderStatus.State] = [.idle, .recording, .paused]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Menu bar icon").font(.title2.weight(.semibold))
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Spacer()
+                    ForEach(states, id: \.self) { state in
+                        Text(RecorderIcon.title(state)).font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary).frame(width: 96)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                ForEach(RecorderCore.Settings.MenuBarIcon.allCases, id: \.self) { style in
+                    Divider()
+                    Button {
+                        selection = style
+                    } label: {
+                        HStack(spacing: 0) {
+                            Image(systemName: selection == style ? "largecircle.fill.circle" : "circle")
+                                .foregroundStyle(selection == style ? Color.accentColor : Color.secondary)
+                                .font(.title3)
+                            Text(label(style)).padding(.leading, 10)
+                            Spacer()
+                            ForEach(states, id: \.self) { state in
+                                RecorderIcon.status(style, state).glyph.frame(width: 96)
+                            }
+                        }
+                        .padding(.horizontal, 12).frame(height: 54)
+                        .background(selection == style ? Color.accentColor.opacity(0.08) : .clear)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(label(style))
+                    .accessibilityAddTraits(selection == style ? .isSelected : [])
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14)).audioSurface(radius: 14)
+            Text("The icon turns red while recording, even when the library window is closed.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(24)
+    }
+
+    private func label(_ style: RecorderCore.Settings.MenuBarIcon) -> String {
+        switch style {
+        case .signal: "Signal"
+        case .microphone: "Microphone"
+        case .disc: "Disc"
+        }
     }
 }
 
 private struct SourcesTab: View {
     @Bindable var model: SettingsModel
+
     var body: some View {
         Form {
-            Picker("Microphone", selection: $model.settings.micDeviceUID) {
-                Text("Automatic (recommended)").tag(String?.none)
-                ForEach(model.inputs.filter { !$0.isVirtual }) { device in
-                    Text(device.name + (device.isBluetooth ? " (Bluetooth)" : "")).tag(String?.some(device.uid))
+            Section {
+                Picker("Microphone", selection: $model.settings.micDeviceUID) {
+                    Text("Automatic").tag(String?.none)
+                    devices(model.inputs.filter { !$0.isVirtual }, selected: model.settings.micDeviceUID)
+                }
+            } header: {
+                Text("Recording input")
+            } footer: {
+                if let uid = model.settings.micDeviceUID, !model.inputs.contains(where: { $0.uid == uid && !$0.isVirtual }) {
+                    Text("Your selected microphone is unavailable. VoiceRecords will use automatic selection until it reconnects.")
                 }
             }
-            Picker("Preferred wired mic", selection: $model.settings.preferredMicUID) {
-                Text("First USB mic, then built-in").tag(String?.none)
-                ForEach(model.inputs.filter { !$0.isVirtual && !$0.isBluetooth }) { device in
-                    Text(device.name).tag(String?.some(device.uid))
+            Section {
+                Picker("Preferred wired mic", selection: $model.settings.preferredMicUID) {
+                    Text("First USB mic, then built-in").tag(String?.none)
+                    devices(model.inputs.filter { !$0.isVirtual && !$0.isBluetooth }, selected: model.settings.preferredMicUID)
                 }
+                Picker("Bluetooth headset mic", selection: $model.settings.bluetoothMic) {
+                    Text("Only during calls").tag(RecorderCore.Settings.BluetoothMic.duringCallsOnly)
+                    Text("Always").tag(RecorderCore.Settings.BluetoothMic.always)
+                    Text("Never").tag(RecorderCore.Settings.BluetoothMic.never)
+                }
+            } header: {
+                Text("Automatic selection")
+            } footer: {
+                Text("Using a Bluetooth microphone can lower headphone playback quality. Select “Only during calls” to use it when a call app is active.")
             }
-            Picker("Bluetooth headset mic", selection: $model.settings.bluetoothMic) {
-                Text("Only during calls").tag(RecorderCore.Settings.BluetoothMic.duringCallsOnly)
-                Text("Always").tag(RecorderCore.Settings.BluetoothMic.always)
-                Text("Never").tag(RecorderCore.Settings.BluetoothMic.never)
-            }
-            Text("Opening a Bluetooth mic switches AirPods and headsets to call quality. During a Teams, Zoom or WhatsApp call they are in call mode anyway, so the call is recorded from the mic you talk into.")
-                .font(.caption).foregroundStyle(.secondary)
-
         }
-        .formStyle(.grouped)
         .onAppear { model.refresh() }
+    }
+
+    @ViewBuilder private func devices(_ devices: [AudioDeviceInfo], selected: String?) -> some View {
+        if let selected, !devices.contains(where: { $0.uid == selected }) {
+            Text("Unavailable microphone").tag(Optional(selected)).disabled(true)
+        }
+        ForEach(devices) { device in
+            Text(device.name + (device.isBluetooth ? " (Bluetooth)" : "")).tag(Optional(device.uid))
+        }
     }
 }
 
@@ -166,56 +274,85 @@ private struct ExcludedApps: View {
 
     private var running: [NSRunningApplication] {
         NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil && !ids.contains($0.bundleIdentifier!) }
+            .filter { app in
+                guard let id = app.bundleIdentifier else { return false }
+                return app.activationPolicy == .regular && id != Bundle.main.bundleIdentifier && !ids.contains(id)
+            }
             .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
     }
 
     var body: some View {
-        ForEach(ids, id: \.self) { id in
-            HStack {
-                Text(NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
-                    .map { FileManager.default.displayName(atPath: $0.path) } ?? id)
-                Spacer()
-                Button(role: .destructive) { ids.removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
-                    .buttonStyle(.borderless)
+        Form {
+            Section {
+                Picker("Add running app", selection: $choice) {
+                    Text("Choose…").tag("")
+                    ForEach(running, id: \.processIdentifier) { app in
+                        if let id = app.bundleIdentifier { Text(app.localizedName ?? id).tag(id) }
+                    }
+                }
+                .onChange(of: choice) { _, id in
+                    if !id.isEmpty, !ids.contains(id) { ids.append(id) }
+                    choice = ""
+                }
+            } footer: {
+                Text("Audio from these apps is excluded from the system audio track. The microphone can still pick up sound from your speakers.")
             }
-        }
-        Picker("Add running app", selection: $choice) {
-            Text("Choose…").tag("")
-            ForEach(running, id: \.processIdentifier) { app in
-                Text(app.localizedName ?? app.bundleIdentifier!).tag(app.bundleIdentifier!)
+            if ids.isEmpty {
+                ContentUnavailableView("No excluded apps", systemImage: "app.badge")
+            } else {
+                Section("Excluded apps") {
+                    ForEach(ids, id: \.self) { id in
+                        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+                        let name = url.map { FileManager.default.displayName(atPath: $0.path) } ?? id
+                        HStack(spacing: 10) {
+                            if let url {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 28, height: 28)
+                            }
+                            Text(name)
+                            Spacer()
+                            Button { ids.removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless).accessibilityLabel("Stop excluding \(name)")
+                        }
+                    }
+                }
             }
-        }
-        .onChange(of: choice) { _, id in
-            if !id.isEmpty, !ids.contains(id) { ids.append(id) }
-            choice = ""
         }
     }
 }
 
 private struct StorageTab: View {
     @Bindable var model: SettingsModel
+
     var body: some View {
         Form {
-            LabeledContent("Folder") {
-                Text(model.settings.storageRoot).lineLimit(1).truncationMode(.middle)
-                Button("Change…") { model.chooseStorageFolder() }
+            Section("Local recordings") {
+                HStack(spacing: 12) {
+                    Image(systemName: "folder.fill").font(.title).foregroundStyle(.blue)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.settings.storageRoot).lineLimit(1).truncationMode(.middle)
+                            .help(model.settings.storageRoot)
+                        Text(model.storageUsed.map {
+                            ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + " used"
+                        } ?? "Calculating size…").foregroundStyle(.secondary).font(.callout)
+                    }
+                    Spacer()
+                    Button("Change…") { model.chooseStorageFolder() }
+                }
             }
-            LabeledContent("Used", value: model.storageUsed.map {
-                ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-            } ?? "…")
-            LabeledContent("Keep recordings for") {
-                Stepper(model.settings.retentionDays == 0 ? "forever" : "\(model.settings.retentionDays) days",
-                        value: $model.settings.retentionDays, in: 0...3650, step: 1)
+            Section {
+                LabeledContent("Keep recordings for") {
+                    Stepper(model.settings.retentionDays == 0 ? "Forever" : "\(model.settings.retentionDays) days",
+                            value: $model.settings.retentionDays, in: 0...3650, step: 1)
+                }
+                LabeledContent("Maximum size") {
+                    Stepper(model.settings.maxStorageGB == 0 ? "No limit" : "\(Int(model.settings.maxStorageGB)) GB",
+                            value: $model.settings.maxStorageGB, in: 0...2000, step: 5)
+                }
+            } header: {
+                Text("Automatic cleanup")
+            } footer: {
+                Label("Oldest recordings move to the Trash first. Favorites are always kept.", systemImage: "star.fill")
             }
-            LabeledContent("Maximum size") {
-                Stepper(model.settings.maxStorageGB == 0 ? "no limit" : "\(Int(model.settings.maxStorageGB)) GB",
-                        value: $model.settings.maxStorageGB, in: 0...2000, step: 5)
-            }
-            Text("Oldest recordings move to the Trash first. Starred recordings are always kept.")
-                .font(.caption).foregroundStyle(.secondary)
-
         }
-        .formStyle(.grouped)
     }
 }

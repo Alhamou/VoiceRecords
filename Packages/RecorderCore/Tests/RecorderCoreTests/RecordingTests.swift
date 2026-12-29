@@ -9,6 +9,17 @@ private func temp() throws -> URL {
     return folder
 }
 
+@Test func automaticAndCustomRecordingTitles() {
+    let date = Date()
+    var meta = SessionMeta(id: "title", startedAt: date, appVersion: "test")
+    #expect(meta.hasDefaultTitle)
+    meta.title = meta.displayTitle
+    #expect(meta.hasDefaultTitle)
+    meta.title = "Recording my notes"
+    #expect(!meta.hasDefaultTitle)
+    #expect(meta.displayTitle == "Recording my notes")
+}
+
 @Test func manualRecoveryAndDurations() throws {
     let folder = try temp()
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -151,6 +162,17 @@ private func temp() throws -> URL {
     try Data(#"{"tapClock":"defaultOutput"}"#.utf8).write(to: url)
     let loaded = try Settings.load(from: url)
     #expect(loaded.tapClock == .defaultOutput && loaded.quality == .balanced)
+    #expect(loaded.menuBarIcon == .signal)
+    var next = loaded
+    for icon in Settings.MenuBarIcon.allCases {
+        next.menuBarIcon = icon
+        try next.save(to: url)
+        #expect(try Settings.load(from: url) == next)
+        var snapshot = RecorderStatus()
+        snapshot.menuBarIcon = icon
+        let data = try JSONEncoder().encode(snapshot)
+        #expect(try JSONDecoder().decode(RecorderStatus.self, from: data).menuBarIcon == icon)
+    }
 }
 
 @Test func resumeIntoNewPart() throws {

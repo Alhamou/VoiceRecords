@@ -1,4 +1,10 @@
-# VoiceRecords app icon concepts
+# VoiceRecords app icon
+
+**Signal** is the current Dock icon. The selected red tile has five white capsules with a separated dot above the fourth. [AppIcon-master.png](AppIcon-master.png) is the 1024 px master. The app and the agent both use [the production catalog](../../Resources/Assets.xcassets/AppIcon.appiconset). The icon concepts were rendered with the built-in image generation tool using [these prompts](prompts.txt). The third was selected.
+
+[RecorderIcon.swift](../../Apps/Shared/RecorderIcon.swift) draws the small non-template status, menu and toolbar symbols with Core Graphics. [The menu bar preview](MenuBar.png) shows Signal, Microphone and Disc from top to bottom in the three main states.
+
+## Earlier concepts
 
 - **A · Joined signal** — An ivory microphone cradle curves into a speaker on indigo and teal glass, with a red recording light.
 - **B · Two streams** — Orange microphone audio and blue system audio cross once and meet at a red record button on graphite.
@@ -13,8 +19,8 @@ From the repository root, run this in Bash or Zsh. Set `master` to the chosen 10
 ```sh
 (
   set -eu
-  master="Design/AppIcon/option-a.png"
-  out="Design/AppIcon/AppIcon.appiconset"
+  master="Design/AppIcon/AppIcon-master.png"
+  out="build/ExportedIcon.appiconset"
   test -f "$master"
   mkdir "$out"
 

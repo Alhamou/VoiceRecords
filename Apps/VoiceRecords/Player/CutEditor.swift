@@ -18,52 +18,43 @@ struct CutControls: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Group {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    boundaries
+                    Spacer(minLength: 8)
+                    summary
+                }
+                VStack(spacing: 8) {
+                    boundaries
+                    summary
+                }
+            }
+            HStack {
                 if let error = player.previewError {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 } else if let duration = player.previewDuration {
-                    Text("After cut  ·  \(Format.preciseTime(player.previewTime)) / \(Format.preciseTime(duration))")
+                    Label("After cut  ·  \(Format.preciseTime(player.previewTime)) / \(Format.preciseTime(duration))",
+                          systemImage: "waveform")
                         .monospacedDigit().foregroundStyle(Color.accentColor)
                 } else if player.previewingCut {
                     Text("Preparing preview…")
                 } else {
-                    Text("Drag across the waveform or move the red handles to select what to remove.")
+                    Text("Drag across the waveform or adjust the red handles to mark audio for removal.")
                         .foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 0)
             }
             .font(.callout)
-            HStack(spacing: 16) {
-                Stepper("Start  \(Format.preciseTime(range.lowerBound))", value: Binding(
-                    get: { range.lowerBound },
-                    set: { player.pause(); select($0..<range.upperBound) }
-                ), in: 0...max(0, range.upperBound - 0.01), step: step)
-                Stepper("End  \(Format.preciseTime(range.upperBound))", value: Binding(
-                    get: { range.upperBound },
-                    set: { player.pause(); select(range.lowerBound..<$0) }
-                ), in: min(player.duration, range.lowerBound + 0.01)...player.duration, step: step)
-            }
-            .monospacedDigit().fixedSize()
-            HStack(spacing: 12) {
-                Button("Play Selection", systemImage: "play.fill") { player.preview(range) }
-                    .help("Play just the section marked for removal")
-                Button(player.previewingCut ? "Stop Preview" : "Preview After Cut",
-                       systemImage: player.previewingCut ? "stop.fill" : "scissors") {
-                    if player.previewingCut { player.pause() }
-                    else { player.previewAfterCut(range, meta: item.meta) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    previewButtons
+                    Spacer(minLength: 6)
+                    editButtons
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!validCut && !player.previewingCut)
-                .help(player.previewingCut ? "Return to the original recording" :
-                    "Play from three seconds before the cut, skipping the selection without saving")
-            }
-            HStack {
-                Text("\(Format.preciseTime(removed)) selected · \(Format.preciseTime(remaining)) left")
-                    .font(.callout).monospacedDigit()
-                Spacer()
-                Button("Cancel") { player.pause(); select(nil) }.keyboardShortcut(.cancelAction)
-                Button("Remove…", role: .destructive) { player.pause(); confirm = true }
-                    .buttonStyle(.borderedProminent).tint(.red)
-                    .disabled(!validCut)
+                VStack(spacing: 10) {
+                    HStack { previewButtons }
+                    HStack { editButtons }
+                }
             }
         }
         .alert("Remove the selected section?", isPresented: $confirm) {
@@ -80,6 +71,49 @@ struct CutControls: View {
             }
         }
     }
+
+    private var boundaries: some View {
+        HStack(spacing: 18) {
+            Stepper("Start  \(Format.preciseTime(range.lowerBound))", value: Binding(
+                get: { range.lowerBound },
+                set: { player.pause(); select($0..<range.upperBound) }
+            ), in: 0...max(0, range.upperBound - 0.01), step: step)
+            Stepper("End  \(Format.preciseTime(range.upperBound))", value: Binding(
+                get: { range.upperBound },
+                set: { player.pause(); select(range.lowerBound..<$0) }
+            ), in: min(player.duration, range.lowerBound + 0.01)...player.duration, step: step)
+        }
+        .monospacedDigit().fixedSize()
+    }
+
+    private var summary: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text("\(Format.preciseTime(removed)) selected").fontWeight(.medium)
+            Text("\(Format.preciseTime(remaining)) left").foregroundStyle(.secondary)
+        }
+        .font(.callout).monospacedDigit().fixedSize()
+    }
+
+    @ViewBuilder private var previewButtons: some View {
+        Button("Play Selection", systemImage: "play.fill") { player.preview(range) }
+            .help("Play just the section marked for removal")
+        Button(player.previewingCut ? "Stop Preview" : "Preview After Cut",
+               systemImage: player.previewingCut ? "stop.fill" : "headphones") {
+            if player.previewingCut { player.pause() }
+            else { player.previewAfterCut(range, meta: item.meta) }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!validCut && !player.previewingCut)
+        .help(player.previewingCut ? "Return to the original recording" :
+            "Play from three seconds before the cut, skipping the selection without saving")
+    }
+
+    @ViewBuilder private var editButtons: some View {
+        Button("Cancel") { player.pause(); select(nil) }.keyboardShortcut(.cancelAction)
+        Button("Remove…", role: .destructive) { player.pause(); confirm = true }
+            .disabled(!validCut)
+    }
+
 }
 
 extension Format {

@@ -11,6 +11,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let actions: Actions
     private var status = RecorderStatus()
     private var menuOpen = false
+    private var displayed: RecorderIcon?
 
     private static let micPrivacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
     private static let audioPrivacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
@@ -26,10 +27,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func update(_ status: RecorderStatus) {
         self.status = status
-        let (icon, color, title) = Self.appearance(status)
-        item.button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
-        item.button?.contentTintColor = color
-        item.button?.toolTip = "VoiceRecords — \(title)"
+        let icon = RecorderIcon.status(status.menuBarIcon ?? .signal, status.state)
+        if displayed != icon {
+            displayed = icon
+            let title = "VoiceRecords — " + RecorderIcon.title(status.state)
+            item.button?.image = icon.image
+            item.button?.toolTip = title
+            item.button?.setAccessibilityLabel(title)
+        }
         if menuOpen { rebuild() }
     }
 
@@ -40,9 +45,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func rebuild() {
         menu.removeAllItems()
-        let (_, _, title) = Self.appearance(status)
-        var headline = title
-        if status.state == .recording { headline += " · " + Self.clock(status.recordedDuration) }
+        var headline = RecorderIcon.title(status.state)
+        if status.state == .recording || status.state == .paused { headline += " · " + Self.clock(status.recordedDuration) }
         header(headline)
         if let saving = status.compression {
             let line = NSMenuItem(title: "Saving recording… \(Int(saving.progress * 100)) %", action: nil, keyEquivalent: "")
@@ -50,30 +54,35 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(line)
         }
 
-        menu.addItem(.separator())
         if status.state == .recording {
-            meter("Mic", device: status.micDeviceName, level: status.micLevelDBFS)
-            meter("System", device: status.outputDeviceName, level: status.systemLevelDBFS)
+            menu.addItem(.separator())
+            meter("System", device: status.outputDeviceName, level: status.systemLevelDBFS, icon: .speaker)
+            meter("Mic", device: status.micDeviceName, level: status.micLevelDBFS, icon: .mic)
         }
         if let fix = permissionFix() {
             menu.addItem(.separator())
-            add(fix.title, #selector(openPrivacy(_:))).representedObject = fix.url
+            add(fix.title, .warning, #selector(openPrivacy(_:))).representedObject = fix.url
         }
 
-        menu.addItem(.separator())
+        if status.state != .error { menu.addItem(.separator()) }
         switch status.state {
-        case .idle: add("Start Recording", #selector(start))
-        case .recording: add("Pause", #selector(pause)); add("Stop", #selector(stop))
-        case .paused: add("Resume", #selector(resume)); add("Stop", #selector(stop))
+        case .idle: add("Start Recording", .record, #selector(start))
+        case .recording:
+            add("Pause", .pause, #selector(pause))
+            add("Stop", .stop, #selector(stop))
+        case .paused:
+            add("Resume", .resume, #selector(resume))
+            add("Stop", .stop, #selector(stop))
         case .error: break
         }
         menu.addItem(.separator())
-        add("Open Library…", #selector(openLibrary))
-        add("Settings…", #selector(openSettings))
+        add("Open Library…", .library, #selector(openLibrary))
+        add("Settings…", .settings, #selector(openSettings))
     }
 
     private func header(_ text: String) {
         let row = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+        row.image = displayed?.image
         row.isEnabled = false
         menu.addItem(row)
         if let warning = status.warning {
@@ -83,23 +92,25 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
-    private func meter(_ label: String, device: String?, level: Double?) {
+    private func meter(_ label: String, device: String?, level: Double?, icon: RecorderIcon) {
         let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         row.isEnabled = false
+        row.image = icon.image
         let name = device ?? "off"
         let mono = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         let text = NSMutableAttributedString(string: "\(label): \(name)\n",
                                              attributes: [.font: NSFont.menuFont(ofSize: 0)])
         text.append(NSAttributedString(string: Self.bar(level), attributes: [.font: mono,
-                                       .foregroundColor: NSColor.secondaryLabelColor]))
+                                       .foregroundColor: icon == .mic ? NSColor.systemOrange : NSColor.systemBlue]))
         row.attributedTitle = text
         menu.addItem(row)
     }
 
     @discardableResult
-    private func add(_ title: String, _ action: Selector) -> NSMenuItem {
+    private func add(_ title: String, _ icon: RecorderIcon, _ action: Selector) -> NSMenuItem {
         let row = NSMenuItem(title: title, action: action, keyEquivalent: "")
         row.target = self
+        row.image = icon.image
         menu.addItem(row)
         return row
     }
@@ -128,15 +139,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func openSettings() { NSWorkspace.shared.open(URL(string: "voicerecords://settings")!) }
 
     // MARK: formatting
-
-    static func appearance(_ status: RecorderStatus) -> (icon: String, color: NSColor?, title: String) {
-        switch status.state {
-        case .recording: return ("record.circle.fill", .systemRed, "Recording")
-        case .paused: return ("pause.fill", nil, "Paused")
-        case .idle: return ("waveform", nil, "Idle")
-        case .error: return ("exclamationmark.triangle.fill", .systemYellow, "Recording error")
-        }
-    }
 
     /// 20-cell text meter from -60 dBFS (empty) to 0 dBFS (full).
     static func bar(_ db: Double?) -> String {

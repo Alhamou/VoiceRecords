@@ -242,6 +242,7 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Phase 6 added selection, preview and verified removal across all tracks.
 - Phase 7 added waveform zoom, panning and 0.01-second selection adjustments.
 - Phase 8 added in-memory playback of the edited timeline before confirming removal.
+- Phase 9 redesigned Now, search, playback, edit controls, onboarding and settings. It added custom menu and toolbar artwork, a red recording indicator and a selectable menu bar icon.
 
 ## 7. Live acceptance
 
@@ -251,5 +252,7 @@ Now opens by default. During capture it shows a recorded timer, separate paused 
 - Switch output devices and test the explicit microphone override and automatic wired/Bluetooth call policy. Check sync through the switch and sleep/wake.
 - Force-quit the agent while recording and while paused. Verify same-session recovery in the respective state. Reboot while recording and verify idle startup and an interrupted library entry.
 - Listen to both sides of a call and check the mixed export at each quality setting. Test seek, speed, keyboard and VoiceOver controls, and appearance in both color schemes.
+- Check the blue, red and paused menu bar states with the window open and closed. Verify each style in Settings → Menu Bar.
+- Check search with the sidebar hidden, favorite filtering, waveform handles at the edges and playback previews at narrow window sizes.
 - Check starred retention, Show all, denied permissions, low disk behavior and a long recording across multiple rolls.
 - For release, run the documented keychain setup and release script, then verify the stapled archive on a separate Mac.

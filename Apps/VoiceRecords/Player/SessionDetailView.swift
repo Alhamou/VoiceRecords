@@ -1,39 +1,43 @@
-import RecorderCore
 import AppKit
+import RecorderCore
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct SessionDetailView: View {
     let item: SessionItem
     let model: LibraryModel
-    @Bindable var player: SessionPlayer
+    let player: SessionPlayer
     @State private var exportJob: ExportJob?
     @State private var window = WaveformWindow(duration: 0)
     @State private var selection: Range<Double>?
     @State private var confirmDelete = false
-    @State private var scrub: Double?
+    @State private var showInfo = false
     @State private var title = ""
     @State private var peaks: [Float] = []
-    @State private var expanded = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: selection == nil ? 22 : 16) {
                 header
                 if item.isLive {
-                    Label("This session is still being recorded. It can be played when it ends.", systemImage: "record.circle")
+                    Label("Playback is available when recording ends.", systemImage: "record.circle")
                         .foregroundStyle(.secondary)
                 } else {
-                    transport
-                    if item.meta.finalFile == nil || item.meta.finalTracks?.count == 2 { tracks }
+                    PlaybackPanel(item: item, model: model, player: player, peaks: peaks,
+                                  window: $window, selection: $selection)
+                    if item.meta.finalFile == nil || item.meta.finalTracks?.count == 2 {
+                        TrackMixer(item: item, player: player, editing: selection != nil)
+                    }
                 }
-                DisclosureGroup("Recording information", isExpanded: $expanded) { info }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 1080, alignment: .leading)
+            .padding(.horizontal, 28).padding(.top, 16).padding(.bottom, selection == nil ? 24 : 14)
+            .frame(maxWidth: .infinity)
         }
+        .toolbar { actions }
         .task(id: item.id + item.meta.state.rawValue + (item.meta.finalFile ?? "")) {
             selection = nil
+            showInfo = false
             title = item.meta.displayTitle
             peaks = []
             if item.isLive { player.stop() } else { await player.load(item) }
@@ -51,41 +55,54 @@ struct SessionDetailView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Recording title", text: $title).textFieldStyle(.plain).font(.title.weight(.semibold)).lineLimit(1)
-                    .onSubmit { Task { await model.rename(item.id, title: title) } }
-                Text(item.start.formatted(date: .complete, time: .shortened)).foregroundStyle(.secondary)
-                Text(item.appNames.isEmpty ? "No app detected" : item.appNames.joined(separator: ", "))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            // Fixed-size action group: while the sidebar opens the detail column narrows for a moment,
-            // and without this the buttons were pushed out and popped back in (a visible flicker).
-            HStack(spacing: 14) {
-            Button {
-                player.pause()
-                if selection == nil {
-                    let length = min(10, window.length / 5)
-                    let position = (window.start...window.end).contains(player.position) ? player.position : window.time(at: 0.4)
-                    let start = min(position, window.end - length)
-                    selection = start..<min(window.end, start + length)
-                } else {
-                    selection = nil
+        VStack(alignment: .leading, spacing: 7) {
+            TextField("Recording title", text: $title)
+                .textFieldStyle(.plain).lineLimit(1)
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .help("Rename recording and press Return")
+                .onSubmit {
+                    title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if title.isEmpty { title = item.meta.displayTitle }
+                    else { Task { await model.rename(item.id, title: title) } }
                 }
-            } label: {
-                Image(systemName: "scissors").foregroundStyle(selection == nil ? Color.secondary : Color.accentColor)
+            HStack(spacing: 8) {
+                if !item.appNames.isEmpty {
+                    HStack(spacing: 4) {
+                        SourceIcon(item: item, size: 18)
+                        Text(item.appNames.joined(separator: ", ")).help(item.appNames.joined(separator: ", "))
+                    }
+                    Text("·")
+                }
+                if !item.meta.hasDefaultTitle {
+                    Text(item.start.formatted(date: .abbreviated, time: .shortened)).fixedSize()
+                    Text("·")
+                }
+                if item.meta.finalFile != nil {
+                    Text("M4A")
+                    Text("·")
+                }
+                if let tracks = item.meta.finalTracks {
+                    Text(tracks.count == 1 ? "1 track" : "\(tracks.count) tracks").fixedSize()
+                    Text("·")
+                }
+                Text(item.fileSize).fixedSize()
             }
-            .accessibilityLabel(selection == nil ? "Remove a section" : "Cancel editing")
-            .help(selection == nil ? "Remove a section of this recording" : "Cancel editing")
-            .disabled(item.meta.finalFile == nil || player.sessionID != item.id || player.duration < 0.1)
+            .lineLimit(1).foregroundStyle(.secondary)
+        }
+    }
+
+    @ToolbarContentBuilder private var actions: some ToolbarContent {
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.flexible, placement: .primaryAction)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
             Button { model.toggleStar(item) } label: {
-                Image(systemName: item.meta.starred ? "star.fill" : "star")
+                RecorderIcon.star(item.meta.starred).glyph
             }
-            .accessibilityLabel(item.meta.starred ? "Unstar recording" : "Star recording")
+            .accessibilityLabel(item.meta.starred ? "Remove from favorites" : "Add to favorites")
             .help("Starred recordings are never deleted automatically")
             .disabled(item.isLive)
-            Button { model.showInFinder(item) } label: { Image(systemName: "folder") }
+            Button { model.showInFinder(item) } label: { RecorderIcon.folder.glyph }
                 .accessibilityLabel("Show in Finder").help("Show in Finder")
             Menu {
                 if let roles = item.meta.finalTracks {
@@ -95,134 +112,38 @@ struct SessionDetailView: View {
                 } else {
                     Button("Export…") { export(.both) }
                 }
-            } label: { Image(systemName: "square.and.arrow.up") }
-                .accessibilityLabel("Export recording").help("Export…")
-                .disabled(item.meta.finalFile == nil || exportJob != nil || selection != nil)
-            Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
-                .accessibilityLabel("Delete recording").help("Move to Trash")
-                .disabled(item.isLive || selection != nil)
-            }
-            .fixedSize()
-            .layoutPriority(1)
+            } label: { RecorderIcon.export.glyph }
+            .accessibilityLabel("Export recording").help("Export recording")
+            .disabled(item.meta.finalFile == nil || exportJob != nil || selection != nil)
+            Button { showInfo.toggle() } label: { RecorderIcon.info.glyph }
+                .accessibilityLabel("Recording information").help("Recording information")
+                .popover(isPresented: $showInfo, arrowEdge: .bottom) { RecordingInfo(item: item) }
+            Button(role: .destructive) { confirmDelete = true } label: { RecorderIcon.trash.glyph }
+                .accessibilityLabel("Move to Trash").help("Move to Trash").disabled(item.isLive || selection != nil)
         }
-        .buttonStyle(.borderless)
-        .imageScale(.large)
-    }
-
-    private var transport: some View {
-        VStack(spacing: 10) {
-            if let error = player.loadError {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-            }
-            if let name = item.meta.finalFile, player.duration > 0, !peaks.isEmpty || selection != nil || window.isZoomed {
-                RecordingWaveform(file: item.folder.appendingPathComponent(name), peaks: peaks, player: player,
-                                  window: window, selection: $selection)
-                    .id(item.id + name)
-            } else {
-                Slider(value: Binding(get: { scrub ?? player.position },
-                                      set: { scrub = $0 }),
-                       in: 0...max(player.duration, 0.1)) { editing in
-                    if !editing, let scrub { player.seek(to: scrub); self.scrub = nil }
-                }
-            }
-            HStack {
-                Text(Format.duration(scrub ?? player.position)).monospacedDigit().fixedSize()
-                Spacer()
-                if item.meta.finalFile != nil, player.duration > 0.25 {
-                    WaveformZoom(window: $window, selection: selection, position: player.position)
-                    Spacer()
-                }
-                Text(Format.duration(player.duration)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-            }
-            .font(.caption)
-            if window.isZoomed {
-                WaveformNavigation(window: $window)
-            }
-            HStack(spacing: 18) {
-                Button { player.skip(-15) } label: { Image(systemName: "gobackward.15") }
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 34))
-                }
-                .accessibilityLabel(player.isPlaying ? "Pause playback" : "Play recording")
-                .keyboardShortcut(.space, modifiers: [])
-                Button { player.skip(15) } label: { Image(systemName: "goforward.15") }
-                Picker("Speed", selection: $player.speed) {
-                    Text("1×").tag(Float(1)); Text("1.5×").tag(Float(1.5)); Text("2×").tag(Float(2))
-                }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
-            }
-            .buttonStyle(.borderless)
-            .imageScale(.large)
-            if let selection {
-                Divider()
-                CutControls(item: item, model: model, player: player, range: selection,
-                            step: window.isZoomed ? 0.01 : 0.1) { next in
-                    self.selection = next
-                    if let next, window.isZoomed {
-                        let changed = next.lowerBound != selection.lowerBound ? next.lowerBound : next.upperBound
-                        if changed < window.start || changed > window.end {
-                            window.show(length: window.length, centeredAt: changed)
-                        }
-                    }
-                }
-            }
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var tracks: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            trackRow("System audio", detail: item.outputDevices.joined(separator: ", "), color: .blue,
-                     muted: $player.systemMuted, volume: $player.systemVolume)
-            trackRow("Microphone", detail: item.micDevices.joined(separator: ", "), color: .orange,
-                     muted: $player.micMuted, volume: $player.micVolume)
+        ToolbarItem(placement: .primaryAction) {
+            Button { toggleEditor() } label: {
+                Label { Text(selection == nil ? "Edit" : "Cancel") } icon: {
+                    (selection == nil ? RecorderIcon.scissors : .cancel).glyph
+                }
+            }
+            .labelStyle(.titleAndIcon)
+            .keyboardShortcut("e")
+            .help(selection == nil ? "Remove a section of this recording" : "Cancel editing")
+            .disabled(item.meta.finalFile == nil || player.sessionID != item.id || player.duration < 0.1)
         }
     }
 
-    private func trackRow(_ title: String, detail: String, color: Color, muted: Binding<Bool>, volume: Binding<Float>) -> some View {
-        HStack(spacing: 10) {
-            Toggle(title, isOn: Binding(get: { !muted.wrappedValue }, set: { muted.wrappedValue = !$0 }))
-                .labelsHidden().toggleStyle(.switch).tint(color).controlSize(.small)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).lineLimit(1)
-                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary).imageScale(.small)
-            Slider(value: volume, in: 0...1).accessibilityLabel("\(title) volume").frame(minWidth: 70, maxWidth: 120).disabled(muted.wrappedValue)
-        }
-    }
-
-    private var info: some View {
-        GroupBox {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                row("Status", item.meta.state.rawValue.capitalized)
-                row("Length", item.isLive ? "recording…" : Format.duration(item.duration))
-                row("Parts", "\(item.meta.parts.count)")
-                row("Output", item.outputDevices.joined(separator: ", "))
-                row("Microphone", item.micDevices.joined(separator: ", "))
-                if item.meta.micDeviceChanges.count > 1 {
-                    row("Mic changes", item.meta.micDeviceChanges.map {
-                        "\($0.time.formatted(date: .omitted, time: .standard)) → \($0.device?.deviceName ?? "none")"
-                    }.joined(separator: "\n"))
-                }
-                row("Apps", item.appNames.joined(separator: ", "))
-                row("Size", ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file))
-                row("Folder", item.folder.path)
-            }
-            .font(.callout)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        GridRow {
-            Text(label).foregroundStyle(.secondary)
-            Text(value.isEmpty ? "—" : value)
-        }
+    private func toggleEditor() {
+        player.pause()
+        if selection != nil { selection = nil; return }
+        let length = min(10, window.length / 5)
+        let position = (window.start...window.end).contains(player.position) ? player.position : window.time(at: 0.4)
+        let start = min(position, window.end - length)
+        selection = start..<min(window.end, start + length)
     }
 
     private func export(_ selection: SessionExport.Selection) {
@@ -291,6 +212,46 @@ private struct ExportProgressSheet: View {
             dismiss()
         } catch {
             if Task.isCancelled { dismiss() } else { errorMessage = error.localizedDescription }
+        }
+    }
+}
+
+private struct RecordingInfo: View {
+    let item: SessionItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Recording information", systemImage: "info.circle").font(.headline)
+            Divider()
+            ScrollView {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
+                    row("Recorded", item.start.formatted(date: .long, time: .shortened))
+                    row("Status", item.meta.state.rawValue.capitalized)
+                    row("Length", item.isLive ? "Recording…" : Format.duration(item.duration))
+                    row("Size", item.fileSize)
+                    row("Parts", "\(item.meta.parts.count)")
+                    row("Output", item.outputDevices.joined(separator: ", "))
+                    row("Microphone", item.micDevices.joined(separator: ", "))
+                    if item.meta.micDeviceChanges.count > 1 {
+                        row("Mic changes", item.meta.micDeviceChanges.map {
+                            "\($0.time.formatted(date: .omitted, time: .standard)) → \($0.device?.deviceName ?? "none")"
+                        }.joined(separator: "\n"))
+                    }
+                    row("Apps", item.appNames.joined(separator: ", "))
+                    row("Folder", item.folder.path)
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 360).scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(20).frame(width: 384)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow(alignment: .firstTextBaseline) {
+            Text(label).foregroundStyle(.secondary).fixedSize()
+            Text(value.isEmpty ? "—" : value).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
