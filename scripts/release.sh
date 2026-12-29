@@ -10,6 +10,10 @@ xcodebuild -project VoiceRecords.xcodeproj -scheme VoiceRecords -configuration R
 app=build/release/Build/Products/Release/VoiceRecords.app
 codesign --verify --deep --strict --verbose=2 "$app"
 for bundle in "$app" "$app/Contents/Library/LoginItems/VoiceRecordsRecorder.app"; do
+  icon=$(plutil -extract CFBundleIconFile raw "$bundle/Contents/Info.plist" 2>/dev/null || true)
+  if [[ -z "$icon" || ! -s "$bundle/Contents/Resources/${icon%.icns}.icns" ]]; then
+    echo "error: $bundle is missing its app icon" >&2; exit 1
+  fi
   signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
   grep -q '^TeamIdentifier=9YQSNGHYX6$' <<<"$signature"
   grep -q '^Authority=Developer ID Application:' <<<"$signature"
